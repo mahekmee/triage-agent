@@ -1,20 +1,162 @@
-# triage-agent
+# IncidentOps AI
 
-**A production-style harness for one task:** given an alert, investigate a
-service and produce a schema-validated incident report.
-
-Most "AI agent" repos stop at the loop and call it done. This one is about
-everything *around* the loop — the part that decides whether a system survives
-contact with production.
+> **IncidentOps AI is a Blameless Memory incident response agent designed for a Switch room.** It investigates alerts, and more importantly, it learns from past incidents stored alongside the room to solve future ones faster.
 
 [![CI](https://github.com/Maherimtiyaz/triage-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Maherimtiyaz/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-44%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-89%20passing-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-3%2F3-success)
 
+**One alert → one investigated incident → one human-approved Room Document → one more memory for next time.**
+
+On-call teams rarely lose incidents. They lose the **memory of incidents**. The next disk-full page starts from zero because the last disk-full postmortem is buried in a wiki, a chat thread, or somebody's head. This project turns each resolved incident into memory that the next investigation can cite.
+
+### Scope
+
+This repository is the **runnable local harness**, not a Switch SDK integration. The Switch-room flow below is the collaboration model the harness is built around. Switch Console had Windows issues during the hackathon, so every command and result in this README was produced with the local fallback. No Switch API is called.
+
+What is **not** in this repo:
+
+- a live Switch Console integration;
+- a separate web dashboard (the local fallback is the CLI trace view plus the Markdown report);
+- autonomous remediation (the agent proposes; a human approves);
+- a verified real-model run (the optional providers are configurable, but the verification below uses the offline mock).
+
+---
+
+## What it does
+
+Given one alert string, IncidentOps AI:
+
+1. **Loads Blameless Memory** — reads the 3 newest `.md` files in `incidents/` and injects them into the system prompt with the line:
+   > Here are past incidents. If the current symptoms match, cite them in your report.
+2. **Investigates with read-only tools** — `query_logs`, `list_deploys`, `get_metric`, and sandboxed `read_file`, with budgets, retries, timeouts, and evidence validation.
+3. **Produces a schema-validated report** — severity, summary, root cause, confidence, cited evidence, proposed action, and an optional `past_context` citation.
+4. **Renders chat-ready Markdown** — `--format markdown`; `--quiet` makes stdout only the final report.
+5. **Records the resolution** — the scribe writes `incidents/INC-NNN.md` with cause, timeline, impact, and resolution, but only with `--approved`, and never over an existing file.
+6. **Proves it still works** — 89 tests and a 3/3 eval gate replay deterministic cassettes.
+
+The default provider is an offline mock. No API key, network, or paid model is required.
+
+---
+
+## Architecture
+
+The diagram is the **intended Switch-room flow**. The local harness implements Triage, Blameless Memory, and Scribe. The Reviewer and Human Approval steps are represented in the report/approval contract, not as separate always-running agents.
+
+```mermaid
+flowchart LR
+    Chat["💬 Chat Channel<br/>alert + conversation"] --> Room["🏠 Switch Room<br/>shared incident memory"]
+    Room --> Triage["🩺 Role: Triage (Agent)<br/>investigate + cite evidence"]
+    Triage --> Reviewer["🔍 Role: Reviewer (Agent)<br/>challenge findings + reassignable"]
+    Reviewer --> Approval{"Human Approval<br/>approve or request changes"}
+    Approval -->|approved| Scribe["📝 Role: Scribe (Agent)<br/>writes Room Document"]
+    Approval -->|changes requested| Triage
+    Scribe --> Room
+    Room --> Chat
 ```
-$ python evals/runner.py
+
+**Local mapping**
+
+| Room concept | Runnable local implementation |
+|---|---|
+| Shared incident memory | Markdown files in `incidents/`, injected into the prompt |
+| Triage agent | `python -m triage_agent` |
+| Reviewer challenge | Report is marked *Waiting for @reviewer and human approval* |
+| Human approval | `--approved` flag on the scribe |
+| Scribe | `python -m triage_agent.scribe` |
+| Room Document | `incidents/INC-NNN.md` |
+
+### Use of Switch
+
+Switch is not decoration around the agents. It is the shared state that makes the roles a team instead of three isolated prompts.
+
+Without Switch:
+
+- the agents **cannot share the room's incident memory**;
+- the **reviewer role cannot be reassigned** when an agent goes offline;
+- the **approval trail is lost**.
+
+The local fallback approximates the memory and approval parts with files and a required flag. It does **not** provide live role reassignment or a durable multi-agent audit log.
+
+---
+
+## Blameless Memory
+
+Past incidents live in [`incidents/`](incidents/) as plain Markdown:
+
+```text
+incidents/
+└── incident-2026-11-03-disk_full.md
+```
+
+Before every investigation, the harness reads the **3 most recent incident files**, newest first, and injects them into the system prompt. When the mock provider sees an injected incident heading and a `## Root Cause` paragraph, it adds a `past_context` citation to the final report. A real model is expected to decide whether the symptoms actually match.
+
+The verified CLI output includes:
+
+```markdown
+**Past Context**
+Relevant past incident: incident-2026-11-03-disk_full.md: Log rotation failed: the `logrotate` configuration was not reloaded after the service's log path changed, so old archives accumulated until the volume filled.
+```
+
+The memory is blameless by design: it records systems, symptoms, evidence, and follow-ups — not individuals.
+
+---
+
+## Setup from a clean clone
+
+### Verified environment
+
+The install and verification commands below were run on **Windows with Python 3.12.10**, in a **fresh virtual environment**, using the working tree at this commit:
+
+- `python -m pytest -o addopts="" -q` → **89 passed**
+- `python evals/runner.py` → **PASSED 3/3 (100%)**
+- `ruff check .` → **All checks passed**
+
+The macOS/Linux commands use the same steps with `python3` and `source .venv/bin/activate`. They were not exercised in this Windows environment.
+
+### 1. Clone and install
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/Maherimtiyaz/triage-agent.git
+cd triage-agent
+
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+```
+
+macOS / Linux:
+
+```bash
+git clone https://github.com/Maherimtiyaz/triage-agent.git
+cd triage-agent
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+```
+
+No API key is required for the default mock provider.
+
+> Settings come from process environment variables. `.env.example` documents them, but the harness does **not** auto-load a `.env` file. Export variables in your shell if you change providers.
+
+### 2. Verify the checkout
+
+```bash
+python -m pytest -o addopts="" -q
+python evals/runner.py
+ruff check .
+```
+
+Expected:
+
+```text
+89 passed
+
 case         status             pass  steps  cost     missing
 ------------------------------------------------------------------------
 bad_deploy   ok                 True  4      $0.0000  -
@@ -22,343 +164,193 @@ slow_query   ok                 True  3      $0.0000  -
 disk_full    ok                 True  3      $0.0000  -
 ------------------------------------------------------------------------
 PASSED 3/3  (100%)
+
+All checks passed!
 ```
 
-It runs **offline, with no API key, for free** — the default provider replays
-recorded model responses. Flip two environment variables to point it at a real
-model.
+The eval runner replays recorded cassettes. Each cassette is bound to a hash of the request that produced it, so a changed prompt or tool output fails as `cassette_stale` instead of silently replaying a stale answer.
+
+### 3. Run one investigation
+
+Chat-ready Markdown, with no trace noise:
+
+```bash
+python -m triage_agent --format markdown --quiet "Alert: ingest halted at 02:16."
+```
+
+Actual output from the verified run:
+
+```markdown
+🚨 **INCIDENT REPORT**
+**Severity:** SEV2
+**Confidence:** 82.0%
+
+**Summary**
+Checkout began failing after the 13:58 deploy, affecting ~35% of traffic.
+
+**Root Cause**
+Deploy v2.4.1 regressed the payments client, causing a 35% error rate.
+
+**Past Context**
+Relevant past incident: incident-2026-11-03-disk_full.md: Log rotation failed: the `logrotate` configuration was not reloaded after the service's log path changed, so old archives accumulated until the volume filled.
+
+**Evidence**
+- v2.4.1 deployed at 13:58, minutes before onset (Source: list_deploys)
+- ERROR 'upstream 500 from payments' after 14:00 (Source: query_logs)
+- error_rate_pct rose from 0.4 to 35.0 (Source: get_metric)
+
+**Proposed Action**
+Roll back to v2.4.0 and investigate the payments client change.
+
+*Waiting for @reviewer and human approval before executing.*
+```
+
+`--quiet` suppresses the trace, cost summary, result banner, and recording diagnostics. On failure, stdout stays empty and diagnostics go to stderr.
+
+### 4. Open the local fallback "dashboard"
+
+There is no separate dashboard application in this repo. The local fallback is the **terminal trace view** printed by the CLI, plus the Markdown report:
+
+```bash
+python -m triage_agent "Alert: ingest halted at 02:16."
+```
+
+It prints each model call, tool call, latency, token count, cost, and terminal status. This is the same information a dashboard would show, without a browser or Switch Console.
+
+### 5. Wrapper scripts
+
+The wrappers accept one alert argument, run the Markdown/quiet path, and exit `0` on success or `1` on failure.
+
+Windows (verified):
+
+```powershell
+.\scripts\run_triage.ps1 "checkout error rate 35%"
+```
+
+Shell (verified here under WSL using the Windows venv):
+
+```bash
+bash ./scripts/run_triage.sh "checkout error rate 35%"
+```
+
+On macOS/Linux the wrapper uses `.venv/bin/activate`; that native path was not exercised in this Windows environment.
+
+### 6. Write a Room Document with the scribe
+
+The scribe refuses to write without explicit approval, refuses to overwrite an existing file, and rejects explicit blame language.
+
+```bash
+python -m triage_agent.scribe \
+  --cause "Log rotation failed after the service log path changed." \
+  --timeline "02:16 alert; 02:22 cause identified; 02:40 disk restored." \
+  --impact "Ingest paused for 24 minutes; no data loss." \
+  --resolution "Cleared old archives and reloaded logrotate." \
+  --approved \
+  --incidents-dir .\tmp-incidents
+```
+
+Verified output:
+
+```text
+tmp-incidents\INC-001.md
+```
+
+The file format is:
+
+```markdown
+# Incident: INC-001 — 2026-11-04
+
+**Status:** Resolved
+
+## Cause
+
+Log rotation failed after the service log path changed.
+
+## Timeline
+
+02:16 alert; 02:22 cause identified; 02:40 disk restored.
+
+## Impact
+
+Ingest paused for 24 minutes; no data loss.
+
+## Resolution
+
+Cleared old archives and reloaded logrotate.
+
+> This document is blameless: it focuses on systems and contributing factors, not people.
+```
+
+Without `--approved`:
+
+```text
+scribe: explicit approval required: pass --approved (or approved=True)
+exit 1
+```
+
+With blameful content:
+
+```text
+scribe: cause contains blameful or identifying language; rewrite it in system-focused, blameless terms
+exit 1
+```
+
+Overwrite refusal is covered by the test suite. IDs scan only files named `INC-<digits>.md`, so the legacy `incident-2026-11-03-disk_full.md` memory note does not affect numbering.
 
 ---
 
-## Table of contents
+## Demo: 3-minute walkthrough
 
-- [The one idea](#the-one-idea)
-- [Quickstart](#quickstart)
-- [Using a real model](#using-a-real-model)
-- [Free models - no API key](#free-models--no-api-key)
-- [Record once, replay forever](#record-once-replay-forever)
-- [What it does](#what-it-does)
-- [The seven subsystems](#the-seven-subsystems)
-- [Configuration reference](#configuration-reference)
-- [Architecture](#architecture)
-- [Extending it](#extending-it)
-- [Testing and evals](#testing-and-evals)
-- [Project layout](#project-layout)
-- [Forking](#forking)
-- [Further reading](#further-reading)
+No video file is committed. This is the sequence the 3-minute demo follows:
+
+| Time | What happens |
+|---|---|
+| **0:00–0:25** | A disk-full alert lands in the chat channel. The local incident memory already contains a past disk-full caused by failed log rotation. |
+| **0:25–0:55** | Triage runs: `list_deploys`, `query_logs`, and `get_metric` against the victim fixtures. The terminal trace shows every step. |
+| **0:55–1:30** | The report is rendered as Markdown. It cites evidence by tool name and includes **Past Context** pointing at the prior incident. |
+| **1:30–2:00** | The report shows the reviewer/human-approval gate. Nothing is executed. |
+| **2:00–2:25** | A human approves. The scribe is invoked with `--approved`. |
+| **2:25–2:50** | The scribe writes `INC-001.md` with cause, timeline, impact, resolution, and a blameless footer. |
+| **2:50–3:00** | The next run loads that document as Blameless Memory, demonstrating the loop. |
 
 ---
 
-## The one idea
+## Existed before the hackathon / Built during the hackathon
 
-> The model is not your product. The model is an **unreliable function inside
-> your deterministic system.** The harness makes the unreliable thing reliable.
+### Existed before the hackathon
 
-A toy calls the model and prints the text. A harness bounds it, sandboxes it,
-validates its output, traces it, and scores it. This repo is the harness.
+At the pre-hackathon commit `46ab73d` (2026-10-25), these were already present and working. I re-ran the suite from a detached worktree: **54 tests passed** and **evals passed 3/3**.
 
-## Quickstart
+- the bounded agent loop with step/cost budgets, context compaction, retries, and terminal statuses;
+- tool schemas and guarded dispatch with deny-by-default policy, path sandboxing, timeouts, and truncation;
+- schema-validated `IncidentReport` (without `past_context`);
+- trace, token, latency, and cost accounting;
+- the mock provider, record/replay cassettes with request hashes, and Anthropic/OpenAI-compatible adapters;
+- the victim service fixtures and the three golden incident evals;
+- CI, architecture docs, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and the `Makefile`.
 
-Requires Python 3.11+.
+### Built during the hackathon
 
-```bash
-git clone https://github.com/Maherimtiyaz/triage-agent.git
-cd triage-agent
+- **Blameless Memory**: the `incidents/` note, the 3-newest loader, the exact prompt line, the optional `past_context` schema field, and mock citation extraction from the injected prompt.
+- **Markdown output**: `formatters.py`, plus CLI `--format markdown` and `--quiet`.
+- **Scribe**: `scribe.py` with auto-incrementing `INC-NNN` IDs, exclusive writes, `--approved`, and explicit blame-language checks.
+- **Wrappers**: `scripts/run_triage.ps1` and `scripts/run_triage.sh`.
+- **Tests**: Markdown/quiet/harness-level output tests, Blameless Memory tests, and scribe tests. The current tree has **89 tests**, all verified above.
+- **Packaging and docs**: `incidents/` and `scripts/` included in the source distribution; this README rewrite.
 
-# Windows (PowerShell)
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# macOS / Linux
-# python3 -m venv .venv && source .venv/bin/activate
-
-pip install -e ".[dev]"
-
-pytest -q                 # 35 tests
-python evals/runner.py    # 3/3
-ruff check .              # clean
-```
-
-Now run one investigation end-to-end and watch the trace:
-
-```bash
-$env:PYTHONPATH="src"     # PowerShell; or use `pip install -e .` and skip this
-python -m triage_agent "Alert: checkout error rate spiked to 35% at 14:05."
-```
-
-You will get a timeline of every step, the token/cost summary, and the final
-report:
-
-```
-[     0.1ms] step 1 LLM  in=100    out=20    $0.0000  -> tool_use tools=['list_deploys']
-[     3.9ms] step 1 TOOL ok  list_deploys({"limit": 5}) 3.8ms
-[     4.0ms] step 2 LLM  in=100    out=20    $0.0000  -> tool_use tools=['query_logs']
-[     4.4ms] step 2 TOOL ok  query_logs({"level": "ERROR", "limit": 20}) 0.4ms
-[     4.8ms] step 3 TOOL ok  get_metric({"name": "error_rate_pct"}) 0.3ms
-[     6.5ms] run_end: {"status": "ok", "severity": "SEV2"}
-```
-
-## Using a real model
-
-```bash
-cp .env.example .env
-pip install -e ".[anthropic]"
-```
-
-Then set, in your shell or `.env`:
-
-```bash
-TRIAGE_PROVIDER=anthropic
-TRIAGE_MODEL=claude-sonnet-4-5
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-Run it against a real model and watch the trace. Set `TRIAGE_MAX_STEPS=40` the
-first time — you will see the model repeat queries, which is usually a
-tool-description bug. That is the lesson.
-
-> **Costs real money.** Budgets are enforced (`TRIAGE_MAX_COST_USD`), but start
-> with `TRIAGE_MAX_COST_USD=0.25`.
-
-## Free models — no API key
-
-Any endpoint that speaks `POST /v1/chat/completions` works. [Ollama](https://ollama.com)
-is the easiest free path, because it runs keyless on your machine.
-
-```bash
-# install once, then pull/select a model
-ollama list
-```
-
-```bash
-TRIAGE_PROVIDER=openai-compatible
-TRIAGE_BASE_URL=http://127.0.0.1:11434/v1
-TRIAGE_MODEL=gemma4:31b-cloud     # free on Ollama's free plan, ~1.5s/step
-# TRIAGE_MODEL=llama3.1:8b        # fully local + private, but ~4 min/step on CPU
-TRIAGE_API_KEY=                    # blank for a local Ollama
-```
-
-```bash
-python -m triage_agent --scenario disk_full "Alert: ingest halted at 02:16."
-```
-
-A real run against a free model:
-
-```
-[ 1627.6ms] step 1 LLM  in=837  out=65  -> tool_use tools=['get_metric','list_deploys','query_logs']
-[ 2255.0ms] step 2 LLM  in=1111 out=21  -> tool_use tools=['read_file']
-[ 2256.1ms] step 2 TOOL ERR read_file({"path": "config.yaml"}) error=tool_exception
-[ 5049.2ms] run_end: {"status": "ok", "severity": "SEV1"}
-```
-
-Notice step 2: the model guessed a file that does not exist, got an error back,
-and kept going. It recovered because tools return failures instead of raising.
-
-The same adapter covers **OmniRoute, LM Studio, llama.cpp, vLLM and OpenRouter** —
-point `TRIAGE_BASE_URL` at their `/v1` and set `TRIAGE_API_KEY` if they need one.
-
-> Free models are noticeably weaker at tool-calling than frontier models. Expect
-> more redundant queries and occasional malformed JSON — which is exactly why the
-> harness validates output and retries. Watch `tool_errors` in the trace summary.
-
-## Record once, replay forever
-
-A live run costs money, needs a network, needs the vendor to be up — and it is not
-reproducible. One flag fixes all three.
-
-```bash
-TRIAGE_PROVIDER=openai-compatible TRIAGE_MODEL=gemma4:31b-cloud \
-python -m triage_agent --scenario disk_full \
-  --record evals/cassettes/disk_full.json \
-  "Alert: ingest halted with 'no space left on device' at 02:16."
-```
-
-```
-RECORDED  8 model responses -> evals/cassettes/disk_full.json
-VERIFIED  cassette replays with identical status and step count
-```
-
-`--record` does not just write a file, it **audits it**: it immediately re-runs
-the task from the cassette and compares terminal status and step count. A
-cassette that does not replay is worse than no cassette — it silently changes
-what CI asserts. So the recording refuses to be trusted until it reproduces.
-
-Replay it with no model, no key, no network:
-
-```bash
-python -m triage_agent --scenario disk_full \
-  --replay evals/cassettes/disk_full.json \
-  "Alert: ingest halted at 02:16."
-```
-
-The cassette carries its own provenance:
-
-```json
-{
-  "provider": "openai-compatible",
-  "model": "gemma4:31b-cloud",
-  "scenario": "disk_full",
-  "recorded_at": "2026-10-24T07:50:14+00:00",
-  "turns": 8
-}
-```
-
-Only **successful** provider calls are recorded, so a retried `429` can never
-poison the transcript.
-
-### What a cassette actually pins down
-
-A cassette stores each response *and* a SHA-256 of the exact request that
-produced it — the conversation (including every tool result) plus the tool specs.
-On replay the harness re-hashes the request it just built and refuses to answer
-if the hash moved:
-
-```
-bad_deploy   cassette_stale   False  2
-    note: STALE CASSETTE bad_deploy.json — the harness no longer builds the
-    recorded requests. Re-record it. (stale at turn 3: ...)
-```
-
-That closes the gap a response-only cassette leaves open. Change a tool's return
-format, rename a field, tighten a schema, edit the system prompt — the replay
-used to hand back yesterday's answer to today's question. Now it fails at the
-first turn where the world and the recording disagree, and names the turn.
-
-Two deliberate properties:
-
-- **It is not retried.** `CassetteMismatch` is not a `ProviderError`, so the
-  retry wrapper does not sleep and re-try a deterministic disagreement. It
-  surfaces as the terminal status `cassette_stale`.
-- **It hashes what the model saw, not the whole fixture.** Adding an `INFO`
-  line to a fixture does not invalidate a cassette whose logs are queried with
-  `level=ERROR` — the model's input genuinely did not change. Only drift that
-  reaches the model counts.
-
-The one honest exception: `run_cmd` output is host-dependent. If you enable it,
-record cassettes on the machine they will replay on.
-
-**Re-record when** you change a prompt, a tool description, or a fixture. The
-eval suite goes red first; re-record, read the cassette diff, and if the new
-behaviour is better, commit it. That diff *is* your prompt-change review.
+Not built during the hackathon: a live Switch Console integration, a web dashboard, multi-agent orchestration, or a verified real-model run.
 
 ---
 
-## What it does
+## Configuration
 
-You run a small HTTP service (`victim/`) and **plant a fault** in it — a bad
-deploy, a slow query, a full disk, an expired certificate. You hand the agent an
-alert. The agent investigates using only its tools, and returns:
-
-```json
-{
-  "severity": "SEV2",
-  "summary": "Checkout began failing after the 13:58 deploy, affecting ~35% of traffic.",
-  "root_cause": "Deploy v2.4.1 regressed the payments client, causing a 35% error rate.",
-  "confidence": 0.82,
-  "evidence": [
-    { "source": "list_deploys", "detail": "v2.4.1 deployed at 13:58, minutes before onset" },
-    { "source": "query_logs",   "detail": "ERROR 'upstream 500 from payments' after 14:00" },
-    { "source": "get_metric",   "detail": "error_rate_pct rose from 0.4 to 35.0" }
-  ],
-  "suggested_fix": "Roll back to v2.4.0 and investigate the payments client change.",
-  "suspected_deploy": "v2.4.1"
-}
-```
-
-The tools available to the model:
-
-| Tool | Purpose | Guardrail |
-|---|---|---|
-| `query_logs` | search logs by level / substring | result capped at 6k chars |
-| `list_deploys` | recent deploys with commit subjects | read-only |
-| `get_metric` | time series for a known metric | metric name is an enum |
-| `read_file` | read config/source from the service tree | sandboxed to one root |
-| `run_cmd` | read-only host diagnostics | **off by default**, argv allowlist, no shell |
-
-## The seven subsystems
-
-| # | Subsystem | File | The failure it prevents |
-|---|-----------|------|--------------------------|
-| 1 | Agent loop | `loop.py` | Infinite loops; no terminal state |
-| 2 | Tool layer | `tools.py` | Malformed calls, huge payloads, tool crashes |
-| 3 | Context management | `context.py` | `context_length_exceeded` mid-run |
-| 4 | Guardrails | `guardrails.py` | Path traversal, un-allowlisted commands |
-| 5 | Observability | `tracing.py` | "It failed and I have no idea why" |
-| 6 | Evals | `evals/` | Prompt edits silently breaking cases |
-| 7 | Failure handling | `providers.py`, `loop.py` | One rate-limit killing a 20-step run |
-
-Each milestone is tagged inline in `loop.py` as `# M0` … `# M6`.
-
-### M0 · The loop
-
-`while True:` → budget check → model → tools → observe → finalize.
-
-**The lesson:** an agent is a state machine with a *terminal state*. `max_steps`
-isn't paranoia — a model that keeps calling tools forever is a bill.
-
-### M1 · Tools + guardrails
-
-Five tools, each with a JSON Schema, a timeout, and a result cap. Tools
-**return** errors; they never raise, so the model can recover from a typo'd path
-at step 12 instead of losing the run.
-
-`run_cmd` sits behind three gates: a feature flag, an argv allowlist, and
-`shell=False`.
-
-**The lesson:** the blast radius is the design. Deny-by-default is not a config
-option — it's the architecture.
-
-### M2 · Structured output
-
-The answer is a pydantic model, not prose. On validation failure the error is fed
-back and the model retries — bounded at 2 attempts.
-
-**The lesson:** never regex-parse model output and hope. The model is untrusted
-input. Either it returns a conforming report, or it reports that it couldn't.
-
-### M3 · Observability
-
-Every step records tokens, latency, cost, tool arguments, and whether the result
-was truncated.
-
-**The lesson:** if you can't answer *"why did this take 14 steps and $0.31?"*, you
-have a demo.
-
-### M4 · Failure handling
-
-Exponential backoff with jitter. A retried call does **not** consume a step.
-Budget exhaustion returns `status="budget_exhausted"` with a reason — a normal
-result, not a crash.
-
-**The lesson:** transient failures are normal; a 429 at step 19 must not destroy
-19 steps of work.
-
-### M5 · Evals
-
-A golden dataset, a scorer, recorded cassettes, and a CI gate that fails the build
-if accuracy drops.
-
-**The lesson:** prompt changes are code changes. Without evals you are guessing.
-
-### M6 · Context compaction
-
-Deterministic head/tail preservation, with an in-band notice telling the model
-that eviction happened.
-
-**The lesson:** do **not** silently drop messages — the model then re-runs queries
-it already ran. If you evict, say so.
-
----
-
-## Configuration reference
-
-All configuration is environment-driven. Start from `.env.example`.
+All settings are environment-driven.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TRIAGE_PROVIDER` | `mock` | `mock`, `anthropic`, or `openai-compatible` (aliases: `ollama`, `omniroute`, `openai`) |
+| `TRIAGE_PROVIDER` | `mock` | `mock`, `anthropic`, or `openai-compatible` |
 | `TRIAGE_MODEL` | `mock-model` | Model id; drives pricing lookup |
-| `TRIAGE_BASE_URL` | `http://127.0.0.1:11434/v1` | Endpoint for `openai-compatible` providers |
+| `TRIAGE_BASE_URL` | `http://127.0.0.1:11434/v1` | Endpoint for `openai-compatible` |
 | `TRIAGE_API_KEY` | — | Key for `openai-compatible`; blank for local Ollama |
 | `ANTHROPIC_API_KEY` | — | Required only for `anthropic` |
 | `TRIAGE_VICTIM_ROOT` | `victim` | Sandbox root the agent may read |
@@ -368,117 +360,61 @@ All configuration is environment-driven. Start from `.env.example`.
 | `TRIAGE_MAX_COST_USD` | `1.0` | Hard spend ceiling |
 | `TRIAGE_TOOL_TIMEOUT_S` | `10` | Per-tool wall clock |
 
-Model pricing lives in `config.py::MODEL_PRICING`. **Update it when you change
-models** — stale pricing silently corrupts cost attribution.
+The optional real-model paths were not exercised in the verification runs above. The default mock path is the one covered by tests, evals, and the CLI output shown here.
 
-## Architecture
-
-A run is a bounded loop with five possible terminal states:
-
-```
-task → [budget → compact → model → tools]* → report | budget_exhausted |
-                                            provider_error | invalid_output |
-                                            cassette_stale
-```
-
-`run()` never raises for model, tool, or provider problems — it always returns an
-`AgentResult` with a `status` and, on success, a validated `IncidentReport`.
-
-See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for the full diagram, the
-data flow of a single tool call, and the invariants each test protects.
-
-## Extending it
-
-### Add a tool
-
-1. Define a `ToolSpec` in `tools.py` — the description *is* part of the prompt.
-2. Implement the handler and register it in `build_registry`.
-3. Add the name to the default allowlist in `config.py`.
-4. Add a success **and** failure test in `tests/test_tools.py`.
-
-### Add an incident scenario
-
-This is the production loop in miniature — do this one first:
-
-1. Plant the fault in `victim/faults.py`.
-2. Add `victim/fixtures/<name>.json` (logs, deploys, metrics that corroborate it).
-3. Record `evals/cassettes/<name>.json`.
-4. Add a `Case(...)` row to `DATASET` in `evals/runner.py`.
-
-### Swap the model vendor
-
-Implement the `Provider` protocol in `providers.py` (one method: `complete`).
-Keep vendor SDK imports lazy so the base install stays dependency-light.
+---
 
 ## Testing and evals
 
-Three layers, all run in CI:
-
 ```bash
-ruff check .              # style + correctness
-pytest tests -q           # unit + behavioral  (35 tests)
-pytest evals -q           # the eval gate
+python -m pytest -o addopts="" -q   # 89 tests
+python evals/runner.py              # 3/3 golden incidents
+ruff check .                        # lint
 ```
 
-**Why evals are separate from tests.** Unit tests assert that *code* works.
-Evals assert that the *agent* is still good. They use a golden dataset of
-incidents with known root causes and a keyword scorer over `root_cause`. Because
-the provider is injectable, they replay recorded cassettes — deterministic, free,
-and fast enough for every commit.
+The 7 harness-level tests in `tests/test_harness_output.py` run the real CLI with the deterministic mock provider and assert:
 
-When you change the system prompt or a tool description, the eval tells you
-exactly which scenarios regressed. That is the feedback loop that makes prompt
-iteration safe.
+- Markdown output is chat-ready;
+- `--quiet` puts only the report on stdout, with diagnostics on stderr;
+- quiet defaults to Markdown but honors an explicit `--format json`;
+- the report cites the repository incident memory;
+- only the 3 newest incident files are cited;
+- missing memory produces no `Past Context` section.
 
-**The gate:** `PASS_THRESHOLD = 1.0` in `evals/test_evals.py`. Raise the bar by
-adding cases, not by lowering the threshold.
+The formatter unit tests cover the exact Markdown block and section ordering. The memory tests cover loading, prompt injection, and mock citation. The scribe tests cover ID generation, format, approval, overwrite, and blameful-content refusals.
+
+---
 
 ## Project layout
 
-```
+```text
 src/triage_agent/
-  types.py        wire types + Budget            (the vendor seam)
-  config.py       env settings, model pricing
-  providers.py    Mock + Anthropic + retry       (M4)
-  tools.py        schemas + guarded dispatch     (M1, M2)
-  guardrails.py   policy, sandbox, cost          (M1)
-  output.py       IncidentReport validation      (M2)
-  tracing.py      trace events + summary         (M3)
-  context.py      compaction                     (M6)
-  loop.py         THE LOOP                       (all)
-  victim_data.py  loads the victim's observability data
-  cli.py          run one investigation
-victim/           the toy service you own + plantable faults
-evals/            dataset, scorer, cassettes, CI gate   (M5)
-tests/            unit + behavioral tests
-docs/             architecture deep-dive
+  cli.py           run one investigation; --format, --quiet, replay/record
+  formatters.py    Markdown report rendering
+  loop.py          bounded agent loop + Blameless Memory injection
+  output.py        IncidentReport schema + validation
+  providers.py     mock / record-replay / Anthropic / OpenAI-compatible
+  scribe.py        write incidents/INC-NNN.md with approval and refusals
+  tools.py         schemas + guarded dispatch
+  guardrails.py    policy, sandbox, budget accounting
+  tracing.py       trace events + summary
+  context.py       context compaction
+incidents/         incident memory (past notes + new Room Documents)
+scripts/           run_triage.ps1 / run_triage.sh wrappers
+victim/            the toy service you own and can break
+evals/             golden dataset, scorer, cassettes
+tests/             unit, behavioral, and harness-level tests
+docs/              architecture deep-dive
 ```
 
-## Forking
-
-Everything above works unchanged on a fork. If you want the badge and package
-URLs to point at *your* account, replace `Maherimtiyaz` in:
-
-- `README.md` (badge and clone URLs)
-- `pyproject.toml` (`[project.urls]`)
-- `CHANGELOG.md` (release link)
-
-Then commit and push:
-
-```bash
-git remote set-url origin https://github.com/<your-username>/triage-agent.git
-git push -u origin main
-```
-
-CI (`.github/workflows/ci.yml`) runs automatically on push: lint → tests → eval
-gate.
+---
 
 ## Further reading
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the full run diagram and invariants
-- [`SECURITY.md`](SECURITY.md) — sandboxing, prompt injection, secrets
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — the change workflow and commit style
-- [`CHANGELOG.md`](CHANGELOG.md) — what shipped in 0.1.0
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — full run diagram, data flow, and invariants
+- [`SECURITY.md`](SECURITY.md) — sandboxing, prompt injection, and secrets
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — change workflow and commit style
+- [`CHANGELOG.md`](CHANGELOG.md) — what shipped
 
 ## License
 
