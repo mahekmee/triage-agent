@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import time
 import urllib.error
 import urllib.request
@@ -54,6 +55,75 @@ class CassetteMismatch(RuntimeError):
     and treating it as transient would hide exactly the drift this exists to
     catch. The loop turns it into a first-class `cassette_stale` status.
     """
+
+
+_PAST_INCIDENTS_MARKER = "Here are past incidents."
+_PAST_INCIDENT_HEADING = re.compile(r"^###\s+(.+?)\s*$", re.MULTILINE)
+_ROOT_CAUSE_HEADING = re.compile(r"^##\s+Root Cause\s*$", re.MULTILINE)
+
+
+def _root_cause_from_block(block: str) -> str | None:
+    """Pull the first Root Cause paragraph out of one injected incident note."""
+    match = _ROOT_CAUSE_HEADING.search(block)
+    if not match:
+        return None
+    rest = block[match.end() :].strip()
+    if not rest:
+        return None
+    paragraph = re.split(r"\n\s*\n", rest, maxsplit=1)[0]
+    return " ".join(paragraph.split())
+
+
+def _past_context_from_messages(messages: list[Message]) -> str | None:
+    """Turn injected `### <file>` memory headings into a report citation.
+
+    The mock does not reason, but it can still demonstrate the contract a real
+    model follows: when past incidents are in the system prompt, cite them.
+    """
+    system = "\n".join(m.content for m in messages if m.role == "system" and m.content)
+    if _PAST_INCIDENTS_MARKER not in system:
+        return None
+
+    headings = list(_PAST_INCIDENT_HEADING.finditer(system))
+    if not headings:
+        return None
+
+    citations: list[str] = []
+    for index, match in enumerate(headings):
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(system)
+        name = match.group(1).strip()
+        root_cause = _root_cause_from_block(system[match.end() : end])
+        citations.append(f"{name}: {root_cause}" if root_cause else name)
+
+    label = "Relevant past incident" if len(citations) == 1 else "Relevant past incidents"
+    return f"{label}: " + "; ".join(citations)
+
+
+def _with_past_context(resp: LLMResponse, messages: list[Message]) -> LLMResponse:
+    """Add `past_context` to a hardcoded final report when memory was injected."""
+    if resp.stop_reason != "end_turn" or not resp.message.content:
+        return resp
+    try:
+        report = json.loads(resp.message.content)
+    except json.JSONDecodeError:
+        return resp
+    if not isinstance(report, dict) or report.get("past_context"):
+        return resp
+
+    past_context = _past_context_from_messages(messages)
+    if not past_context:
+        return resp
+
+    report["past_context"] = past_context
+    return LLMResponse(
+        message=Message(
+            role=resp.message.role,
+            content=json.dumps(report),
+            tool_calls=resp.message.tool_calls,
+        ),
+        stop_reason=resp.stop_reason,
+        usage=resp.usage,
+    )
 
 
 def canonical_request_hash(messages: list[Message], tools: list[ToolSpec]) -> str:
@@ -156,7 +226,7 @@ class MockProvider:
 
         resp = self._script[self._i]
         self._i += 1
-        return resp
+        return _with_past_context(resp, messages)
 
 
 def tool_call_response(name: str, args: dict, call_id: str = "call_1") -> LLMResponse:

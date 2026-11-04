@@ -59,14 +59,57 @@ needed) shaped like:
   "confidence": <0.0-1.0>,
   "evidence": [{"source": "<tool>", "detail": "<what you saw>"}],
   "suggested_fix": "<the concrete next action>",
+  "past_context": "<relevant past incident, or null>",
   "suspected_deploy": "<version or null>"
 }
+
+If past incidents are supplied below, set `past_context` to a short citation
+(filename and why it matches) only when the current symptoms match. Otherwise
+use null. Never invent a past incident.
 
 CRITICAL for `evidence`: each item's `source` MUST be the exact name of a tool
 you called — one of query_logs, list_deploys, get_metric, read_file. Never cite
 "alert", "logs", "metrics" or any other label, and never cite a tool you did
 not actually call. If you have no tool evidence, say so and set confidence low.
 """
+
+INCIDENTS_DIR = Path(__file__).resolve().parents[2] / "incidents"
+PAST_INCIDENT_LIMIT = 3
+
+
+def _load_past_incidents(
+    limit: int = PAST_INCIDENT_LIMIT, directory: Path | None = None
+) -> str:
+    """Read the most recent blameless-incident notes, newest first.
+
+    Missing/unreadable files are skipped: memory is helpful context, never a
+    reason a triage run cannot start.
+    """
+    folder = directory or INCIDENTS_DIR
+    try:
+        candidates = [p for p in folder.iterdir() if p.is_file()]
+    except OSError:
+        return ""
+
+    def _mtime(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    candidates.sort(key=lambda p: (_mtime(p), p.name), reverse=True)
+
+    blocks: list[str] = []
+    for path in candidates:
+        if len(blocks) >= limit:
+            break
+        try:
+            content = path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if content:
+            blocks.append(f"### {path.name}\n\n{content}")
+    return "\n\n".join(blocks)
 
 
 @dataclass
@@ -118,8 +161,15 @@ def run(
 
     # M3: every run gets an id and a trace
     trace = Trace(run_id=f"run_{uuid.uuid4().hex[:8]}")
+    system_prompt = SYSTEM_PROMPT
+    past_incidents = _load_past_incidents()
+    if past_incidents:
+        system_prompt += (
+            "\n\nHere are past incidents. If the current symptoms match, cite "
+            "them in your report.\n\n" + past_incidents
+        )
     messages: list[Message] = [
-        Message(role="system", content=SYSTEM_PROMPT),
+        Message(role="system", content=system_prompt),
         Message.user(task),
     ]
     trace.record("run_start", 0, task=task, model=settings.model,

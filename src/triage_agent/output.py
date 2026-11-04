@@ -40,6 +40,10 @@ class IncidentReport(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     evidence: list[Evidence] = Field(min_length=1)
     suggested_fix: str = Field(min_length=5, max_length=500)
+    past_context: str | None = Field(
+        default=None,
+        description="relevant prior incident(s), if the current symptoms match",
+    )
     suspected_deploy: str | None = Field(
         default=None, description="version string if a deploy is implicated"
     )

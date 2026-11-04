@@ -47,3 +47,11 @@ def test_rejects_non_json() -> None:
     report, err = parse_report("I could not determine the cause.")
     assert report is None
     assert err is not None and "JSON" in err
+
+
+def test_accepts_optional_past_context() -> None:
+    report, err = parse_report(
+        json.dumps({**VALID, "past_context": "Matches the 2026-11-03 disk-full incident."})
+    )
+    assert err is None and report is not None
+    assert report.past_context == "Matches the 2026-11-03 disk-full incident."
