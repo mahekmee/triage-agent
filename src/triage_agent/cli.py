@@ -1,6 +1,7 @@
 """CLI: run one triage investigation and print a trace + report.
 
     python -m triage_agent.cli "checkout latency spiked at 14:05"
+    python -m triage_agent.cli --scenario disk_full --format markdown --quiet
 
 With TRIAGE_PROVIDER=anthropic it calls a real model. Default is `mock`, which
 runs a recorded script so you can see the harness work with no API key.
@@ -10,8 +11,10 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import suppress
 
 from triage_agent.config import Settings, load_settings
+from triage_agent.formatters import format_incident_report
 from triage_agent.loop import build_provider, run
 from triage_agent.providers import (
     MockProvider,
@@ -89,6 +92,14 @@ def _take_value(argv: list[str], flag: str) -> str | None:
     return value
 
 
+def _take_flag(argv: list[str], flag: str) -> bool:
+    """Remove a boolean `--flag` from argv and report whether it was present."""
+    present = flag in argv
+    if present:
+        argv[:] = [arg for arg in argv if arg != flag]
+    return present
+
+
 def _replay_matches(
     cassette: str, task: str, settings: Settings, expected: tuple[str, int]
 ) -> bool:
@@ -104,14 +115,29 @@ def _replay_matches(
     return (result.status, steps) == expected
 
 
+def _configure_stdout_for_markdown() -> None:
+    """Let Windows consoles print the emoji instead of crashing on cp1252."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is None:
+        return
+    with suppress(OSError, ValueError):
+        reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(argv if argv is not None else sys.argv[1:])
 
     scenario = _take_value(argv, "--scenario")
     record_to = _take_value(argv, "--record")
     replay_from = _take_value(argv, "--replay")
+    quiet = _take_flag(argv, "--quiet")
+    format_arg = _take_value(argv, "--format")
+    # Quiet mode is meant for machine consumers; default it to Markdown.
+    output_format = (format_arg or ("markdown" if quiet else "json")).lower()
     if record_to and replay_from:
         raise SystemExit("--record and --replay are mutually exclusive")
+    if output_format not in {"json", "markdown"}:
+        raise SystemExit("--format must be 'json' or 'markdown'")
 
     task = " ".join(argv) if argv else "Investigate the incident: error rate spiked at 14:05."
     settings = load_settings()
@@ -146,19 +172,31 @@ def main(argv: list[str] | None = None) -> int:
     budget = Budget(max_steps=settings.max_steps, max_cost_usd=settings.max_cost_usd)
     result = run(task, provider=provider, settings=settings, budget=budget)
 
-    print("=" * 72)
-    print("TRACE")
-    print("=" * 72)
-    if result.trace:
-        print(result.trace.render())
-        print("-" * 72)
-        print(json.dumps(result.trace.summary(), indent=2))
+    if not quiet:
+        print("=" * 72)
+        print("TRACE")
+        print("=" * 72)
+        if result.trace:
+            print(result.trace.render())
+            print("-" * 72)
+            print(json.dumps(result.trace.summary(), indent=2))
 
-    print("=" * 72)
-    print(f"RESULT: {result.status}")
-    print("=" * 72)
+        print("=" * 72)
+        print(f"RESULT: {result.status}")
+        print("=" * 72)
+
     if result.report:
-        print(result.report.model_dump_json(indent=2))
+        if output_format == "markdown":
+            _configure_stdout_for_markdown()
+            print(format_incident_report(result.report.model_dump()))
+        else:
+            print(result.report.model_dump_json(indent=2))
+    elif quiet:
+        # Keep stdout machine-clean; put diagnostics on stderr.
+        if result.reason:
+            print(f"reason: {result.reason}", file=sys.stderr)
+        if result.raw_output:
+            print(f"raw: {result.raw_output[:500]}", file=sys.stderr)
     else:
         print(f"reason: {result.reason}")
         if result.raw_output:
@@ -168,12 +206,23 @@ def main(argv: list[str] | None = None) -> int:
         path = recorder.save()
         expected = (result.status, result.budget.steps_used if result.budget else 0)
         verified = _replay_matches(str(path), task, settings, expected)
-        print("-" * 72)
-        print(f"RECORDED  {len(recorder.responses)} model responses -> {path}")
-        if verified:
-            print("VERIFIED  cassette replays with identical status and step count")
-        else:
-            print("WARNING   replay diverged from the recorded run; do not trust this cassette")
+        if not quiet:
+            print("-" * 72)
+            print(f"RECORDED  {len(recorder.responses)} model responses -> {path}")
+            if verified:
+                print("VERIFIED  cassette replays with identical status and step count")
+        if not verified:
+            if quiet:
+                print(
+                    "WARNING   replay diverged from the recorded run; "
+                    "do not trust this cassette",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    "WARNING   replay diverged from the recorded run; "
+                    "do not trust this cassette"
+                )
             return 1
 
     return 0 if result.status == "ok" else 1
