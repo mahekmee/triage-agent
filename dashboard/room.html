@@ -3,115 +3,135 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IncidentOps AI - Switch Room</title>
+    <title>IncidentOps AI | Switch Room</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <script>
         tailwind.config = {
             theme: {
                 extend: {
-                    fontFamily: { sans: ['Inter', 'sans-serif'], mono: ['Fira Code', 'monospace'] },
-                    colors: { brand: '#8b5cf6', dark: '#0d1117', panel: '#161b22', border: '#30363d' }
+                    fontFamily: { 
+                        sans: ['Inter', 'sans-serif'], 
+                        display: ['Space Grotesk', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'] 
+                    },
+                    colors: { 
+                        brand: '#8b5cf6', 
+                        brandDark: '#6d28d9',
+                        cyan: '#22d3ee',
+                        dark: '#09090b', 
+                        panel: '#18181b', 
+                        border: '#27272a' 
+                    }
                 }
             }
         }
     </script>
     <style>
-        body { background-color: #0d1117; color: #c9d1d9; }
-        .glass { background: rgba(22, 27, 34, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.05); }
-        .neon-glow { box-shadow: 0 0 20px rgba(139, 92, 246, 0.15); }
+        body { background-color: #09090b; color: #e4e4e7; }
+        .glass { background: rgba(24, 24, 27, 0.6); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.08); }
+        .glow-text { text-shadow: 0 0 20px rgba(139, 92, 246, 0.5); }
+        .glow-border { box-shadow: 0 0 15px rgba(139, 92, 246, 0.2); border-color: rgba(139, 92, 246, 0.5); }
         .typing-dot { animation: typing 1.4s infinite ease-in-out both; }
         .typing-dot:nth-child(1) { animation-delay: -0.32s; }
         .typing-dot:nth-child(2) { animation-delay: -0.16s; }
         @keyframes typing { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-msg { animation: fadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-thumb { background: #30363d; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
     </style>
 </head>
-<body class="h-screen flex overflow-hidden text-sm">
+<body class="h-screen flex overflow-hidden text-sm antialiased selection:bg-brand selection:text-white">
 
     <!-- LEFT SIDEBAR: Agents -->
-    <div class="w-64 glass border-r border-border flex flex-col z-10">
-        <div class="p-5 border-b border-border flex items-center space-x-3">
-            <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-brand to-cyan-400 flex items-center justify-center font-bold text-white">IO</div>
+    <div class="w-[280px] glass flex flex-col z-20">
+        <div class="p-6 border-b border-border flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-brand to-cyan flex items-center justify-center font-display font-bold text-white text-xl shadow-[0_0_15px_rgba(139,92,246,0.4)]">IO</div>
             <div>
-                <h1 class="font-bold text-white tracking-wide">IncidentOps</h1>
-                <p class="text-xs text-gray-500">Switch Workspace</p>
+                <h1 class="font-display font-bold text-lg text-white tracking-wide">IncidentOps AI</h1>
+                <p class="text-xs text-gray-500 font-medium">Switch Workspace</p>
             </div>
         </div>
-        <div class="p-4 flex-1">
-            <div class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">Active Room</div>
-            <div class="bg-white/5 rounded-lg p-3 border border-brand/30 neon-glow mb-6">
-                <div class="flex items-center space-x-2 text-brand">
-                    <span>#</span>
-                    <span class="font-medium text-white">incident-war-room</span>
+        
+        <div class="p-5 flex-1 overflow-y-auto">
+            <div class="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-3">Active Room</div>
+            <div class="bg-brand/10 rounded-xl p-3 border glow-border mb-8 flex items-center justify-between cursor-pointer">
+                <div class="flex items-center space-x-2">
+                    <span class="text-brand font-bold">#</span>
+                    <span class="font-display font-semibold text-white tracking-wide">incident-war-room</span>
                 </div>
             </div>
             
-            <div class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">Agents Online</div>
-            <ul class="space-y-4">
-                <li class="flex items-center justify-between group cursor-pointer">
-                    <div class="flex items-center space-x-2">
-                        <div class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></div>
-                        <span class="text-gray-300 group-hover:text-white transition">@triage</span>
-                    </div>
-                    <span class="text-[10px] bg-cyan-400/10 text-cyan-400 px-2 py-0.5 rounded border border-cyan-400/20">Investigating</span>
-                </li>
-                <li class="flex items-center justify-between group cursor-pointer">
-                    <div class="flex items-center space-x-2">
-                        <div class="w-2 h-2 rounded-full bg-green-400 shadow-[0_0_8px_#4ade80]"></div>
-                        <span class="text-gray-300 group-hover:text-white transition">@reviewer</span>
+            <div class="text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-3">Agents Online</div>
+            <ul class="space-y-2">
+                <li class="flex items-center justify-between p-2 rounded-lg hover:bg-white/5 transition">
+                    <div class="flex items-center space-x-3">
+                        <div class="w-2 h-2 rounded-full bg-cyan shadow-[0_0_8px_#22d3ee] animate-pulse"></div>
+                        <span class="font-mono text-gray-300">@triage</span>
                     </div>
                 </li>
-                <li class="flex items-center justify-between group cursor-pointer">
-                    <div class="flex items-center space-x-2">
-                        <div class="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_#facc15]"></div>
-                        <span class="text-gray-300 group-hover:text-white transition">@scribe</span>
+                <li class="flex items-center justify-between p-2 rounded-lg hover:bg-white/5 transition">
+                    <div class="flex items-center space-x-3">
+                        <div class="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_#22c55e]"></div>
+                        <span class="font-mono text-gray-300">@reviewer</span>
+                    </div>
+                </li>
+                <li class="flex items-center justify-between p-2 rounded-lg hover:bg-white/5 transition">
+                    <div class="flex items-center space-x-3">
+                        <div class="w-2 h-2 rounded-full bg-yellow-500 shadow-[0_0_8px_#eab308]"></div>
+                        <span class="font-mono text-gray-300">@scribe</span>
                     </div>
                 </li>
             </ul>
         </div>
         
-        <div class="p-4 border-t border-border">
-            <button onclick="triggerAlert()" id="alertBtn" class="w-full bg-brand hover:bg-brand/80 text-white font-semibold py-2.5 px-4 rounded-lg transition-all duration-300 shadow-[0_0_15px_rgba(139,92,246,0.4)] flex justify-center items-center space-x-2">
-                <span>🚨</span><span>Simulate Alert</span>
+        <div class="p-5 border-t border-border">
+            <button onclick="triggerAlert()" id="alertBtn" class="w-full bg-brand hover:bg-brandDark text-white font-display font-bold tracking-wide py-3 px-4 rounded-xl transition-all duration-300 shadow-[0_0_20px_rgba(139,92,246,0.3)] hover:shadow-[0_0_30px_rgba(139,92,246,0.5)] flex justify-center items-center space-x-2 group">
+                <span class="group-hover:animate-bounce">🚨</span><span>Simulate Alert</span>
             </button>
         </div>
     </div>
 
     <!-- MAIN CHAT -->
-    <div class="flex-1 flex flex-col bg-dark relative">
-        <div class="p-4 border-b border-border glass sticky top-0 z-10">
-            <h2 class="text-lg font-bold text-white flex items-center gap-2">
-                <span class="text-brand text-xl">#</span> incident-war-room
-            </h2>
-            <p class="text-xs text-gray-400 mt-0.5">Blameless memory incident response powered by Switch.</p>
+    <div class="flex-1 flex flex-col bg-dark relative z-10">
+        <!-- Decorative background glow -->
+        <div class="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-64 bg-brand/10 blur-[100px] pointer-events-none"></div>
+
+        <div class="p-4 border-b border-border glass sticky top-0 z-20 flex justify-between items-center">
+            <div>
+                <h2 class="text-lg font-display font-bold text-white flex items-center gap-2">
+                    <span class="text-brand">#</span> incident-war-room
+                </h2>
+                <p class="text-xs text-gray-400 mt-0.5">Blameless memory incident response powered by Switch.</p>
+            </div>
+            <div class="text-xs font-mono text-gray-500 bg-panel px-3 py-1.5 rounded-lg border border-border">Status: Connected</div>
         </div>
         
-        <div id="chat-container" class="flex-1 overflow-y-auto p-6 space-y-6 flex flex-col scroll-smooth pb-20">
+        <div id="chat-container" class="flex-1 overflow-y-auto p-6 space-y-6 flex flex-col scroll-smooth pb-20 z-10">
             <div class="flex justify-center">
-                <span class="text-xs bg-white/5 text-gray-400 px-3 py-1 rounded-full border border-white/10">Today</span>
+                <span class="text-[11px] font-medium bg-white/5 text-gray-400 px-4 py-1.5 rounded-full border border-white/10 backdrop-blur-sm">Today, 14:05</span>
             </div>
-            <!-- Messages appear here -->
         </div>
     </div>
 
     <!-- RIGHT SIDEBAR: Memory -->
-    <div class="w-72 glass border-l border-border flex flex-col z-10">
+    <div class="w-[300px] glass flex flex-col z-20">
         <div class="p-5 border-b border-border">
-            <h2 class="text-sm font-bold text-white flex items-center gap-2">
-                <svg class="w-4 h-4 text-brand" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+            <h2 class="text-sm font-display font-bold text-white flex items-center gap-2">
+                <svg class="w-4 h-4 text-brand" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
                 Room Memory
             </h2>
-            <p class="text-xs text-gray-500 mt-1">Shared context for all agents</p>
+            <p class="text-[11px] text-gray-500 mt-1">Shared context for all agents</p>
         </div>
         <div id="memory-container" class="p-4 flex-1 overflow-y-auto space-y-3">
-            <div class="bg-panel rounded-lg p-3 border border-border opacity-60">
-                <div class="flex items-center gap-2 mb-1">
+            <div class="bg-panel rounded-xl p-3 border border-border opacity-50 relative overflow-hidden group">
+                <div class="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent -translate-x-full group-hover:animate-[shimmer_1.5s_infinite]"></div>
+                <div class="flex items-center gap-2 mb-1.5">
                     <div class="w-1.5 h-1.5 rounded-full bg-gray-500"></div>
-                    <p class="text-xs font-medium text-gray-300 truncate">2026-11-03-disk_full.md</p>
+                    <p class="text-xs font-mono text-gray-300 truncate">incident-2026-11-03.md</p>
                 </div>
-                <p class="text-[10px] text-gray-500">Log rotation failed on payments-db.</p>
+                <p class="text-[10px] text-gray-500 leading-relaxed">Log rotation failed on payments-db.</p>
             </div>
         </div>
     </div>
@@ -126,22 +146,31 @@
         function addMsg(sender, type, text) {
             const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             let align = type === 'user' ? 'items-end' : 'items-start';
-            let bg = type === 'user' ? 'bg-brand/20 border-brand/30' : 'bg-panel border-border';
+            let bg = type === 'user' ? 'bg-gradient-to-br from-brand to-brandDark border-brand/50 text-white shadow-[0_4px_15px_rgba(139,92,246,0.3)]' : 'bg-panel border-border text-gray-200 shadow-lg';
             
-            // Colors per agent
             let color = 'text-gray-400';
-            if (sender === '@triage') color = 'text-cyan-400';
-            if (sender === '@reviewer') color = 'text-green-400';
-            if (sender === '@scribe') color = 'text-yellow-400';
+            let avatar = '';
+            if (sender === '@triage') { color = 'text-cyan-400'; avatar = 'T'; bg += ' border-l-4 border-l-cyan-500'; }
+            if (sender === '@reviewer') { color = 'text-green-400'; avatar = 'R'; bg += ' border-l-4 border-l-green-500'; }
+            if (sender === '@scribe') { color = 'text-yellow-400'; avatar = 'S'; bg += ' border-l-4 border-l-yellow-500'; }
+
+            let avatarHtml = type === 'user' 
+                ? `<div class="w-8 h-8 rounded-full bg-gradient-to-tr from-brand to-cyan flex items-center justify-center text-xs font-bold text-white mb-1 shadow-lg">M</div>`
+                : `<div class="w-8 h-8 rounded-lg bg-gray-800 border border-border flex items-center justify-center text-xs font-bold ${color} mb-1 shadow-md font-mono">${avatar}</div>`;
 
             const html = `
-                <div class="flex flex-col ${align} w-full animate-[fadeIn_0.3s_ease-in-out]">
-                    <div class="flex items-center space-x-2 mb-1 px-1 ${type === 'user' ? 'flex-row-reverse space-x-reverse' : ''}">
-                        <span class="text-xs font-bold ${type === 'user' ? 'text-brand' : color}">${sender}</span>
-                        <span class="text-[10px] text-gray-600">${time}</span>
-                    </div>
-                    <div class="max-w-[85%] rounded-xl p-4 border ${bg} shadow-sm">
-                        <div class="text-sm text-gray-200 whitespace-pre-wrap font-sans leading-relaxed">${text}</div>
+                <div class="flex flex-col ${align} w-full animate-msg">
+                    <div class="flex items-end space-x-3 mb-2 ${type === 'user' ? 'flex-row-reverse space-x-reverse' : ''}">
+                        ${avatarHtml}
+                        <div class="flex flex-col ${type === 'user' ? 'items-end' : 'items-start'}">
+                            <div class="flex items-center space-x-2 mb-1 px-1">
+                                <span class="text-[11px] font-display font-bold ${type === 'user' ? 'text-gray-300' : color}">${sender}</span>
+                                <span class="text-[10px] text-gray-600 font-mono">${time}</span>
+                            </div>
+                            <div class="max-w-[85%] rounded-2xl rounded-${type === 'user' ? 'tr' : 'tl'}-sm p-4 border ${bg}">
+                                <div class="text-sm whitespace-pre-wrap leading-relaxed">${text}</div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             `;
@@ -152,12 +181,17 @@
         function showTyping(sender) {
             let color = sender === '@triage' ? 'text-cyan-400' : 'text-green-400';
             const html = `
-                <div id="typing" class="flex items-center space-x-2 px-1 w-full justify-start animate-[fadeIn_0.3s_ease-in-out]">
-                    <span class="text-xs font-bold ${color}">${sender}</span>
-                    <div class="flex space-x-1 bg-panel border border-border rounded-full px-3 py-2">
-                        <div class="w-1.5 h-1.5 bg-gray-400 rounded-full typing-dot"></div>
-                        <div class="w-1.5 h-1.5 bg-gray-400 rounded-full typing-dot"></div>
-                        <div class="w-1.5 h-1.5 bg-gray-400 rounded-full typing-dot"></div>
+                <div id="typing" class="flex items-end space-x-3 mb-2 animate-msg">
+                    <div class="w-8 h-8 rounded-lg bg-gray-800 border border-border flex items-center justify-center text-xs font-bold ${color} mb-1 shadow-md font-mono">${sender === '@triage' ? 'T' : 'R'}</div>
+                    <div class="flex flex-col items-start">
+                        <div class="flex items-center space-x-2 mb-1 px-1">
+                            <span class="text-[11px] font-display font-bold ${color}">${sender}</span>
+                        </div>
+                        <div class="flex space-x-1.5 bg-panel border border-border rounded-2xl rounded-tl-sm px-4 py-3 shadow-lg">
+                            <div class="w-1.5 h-1.5 bg-gray-400 rounded-full typing-dot"></div>
+                            <div class="w-1.5 h-1.5 bg-gray-400 rounded-full typing-dot"></div>
+                            <div class="w-1.5 h-1.5 bg-gray-400 rounded-full typing-dot"></div>
+                        </div>
                     </div>
                 </div>
             `;
@@ -170,6 +204,7 @@
         async function triggerAlert() {
             btn.disabled = true;
             btn.innerHTML = `<span class="animate-pulse">Running simulation...</span>`;
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
 
             addMsg('Madame.M (You)', 'user', '@triage Alert: checkout error rate spiked to 35% at 14:05.');
             
@@ -186,7 +221,7 @@
 Checkout began failing after the 13:58 deploy.
 
 **Past Context**
-Read from Memory: incident-2026-11-03-disk_full.md
+Read from Memory: incident-2026-11-03.md
 
 **Root Cause**
 Deploy v2.4.1 regressed the payments client.
@@ -219,18 +254,20 @@ Roll back to v2.4.0.
             addMsg('@scribe', 'agent', 'Saved room document: incident-2026-11-04-checkout-latency.md\nMemory updated with approval trail.');
 
             const newMem = `
-                <div class="bg-panel rounded-lg p-3 border border-brand/50 shadow-[0_0_10px_rgba(139,92,246,0.2)] animate-[fadeIn_0.5s_ease-in-out]">
-                    <div class="flex items-center gap-2 mb-1">
+                <div class="bg-panel rounded-xl p-3 border border-brand/50 shadow-[0_0_15px_rgba(139,92,246,0.15)] animate-msg relative overflow-hidden">
+                    <div class="absolute left-0 top-0 bottom-0 w-1 bg-brand"></div>
+                    <div class="flex items-center gap-2 mb-1.5">
                         <div class="w-1.5 h-1.5 rounded-full bg-brand"></div>
-                        <p class="text-xs font-medium text-white truncate">2026-11-04-checkout.md</p>
+                        <p class="text-xs font-mono text-white truncate">incident-2026-11-04.md</p>
                     </div>
-                    <p class="text-[10px] text-gray-400">Resolved by rollback. Approved.</p>
+                    <p class="text-[10px] text-gray-400 leading-relaxed">Resolved by rollback. Approved.</p>
                 </div>
             `;
             memory.insertAdjacentHTML('afterbegin', newMem);
 
             btn.disabled = false;
             btn.innerHTML = `<span>🚨</span><span>Simulate Alert</span>`;
+            btn.classList.remove('opacity-50', 'cursor-not-allowed');
         }
     </script>
 </body>
