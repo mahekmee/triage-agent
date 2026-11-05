@@ -209,7 +209,7 @@ Roll back to v2.4.0 and investigate the payments client change.
 
 ### 4. Open the local fallback "dashboard"
 
-There is no separate dashboard application in this repo. The local fallback is the **terminal trace view** printed by the CLI, plus the Markdown report:
+The local fallback UI is dashboard/room.html — a single-page simulation of the Switch room, used for the demo video because Switch Console’s background controller could not spawn the agent on Windows.
 
 ```bash
 python -m triage_agent "Alert: ingest halted at 02:16."
