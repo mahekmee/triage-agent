@@ -1,9 +1,9 @@
-"""Context-management tests."""
+﻿"""Context-management tests."""
 
 from __future__ import annotations
 
-from triage_agent.context import ContextPolicy, compact_if_needed
-from triage_agent.types import Message, ToolCall
+from cairn.context import ContextPolicy, compact_if_needed
+from cairn.types import Message, ToolCall
 
 
 def _long_messages(n: int, chars: int = 5000) -> list[Message]:

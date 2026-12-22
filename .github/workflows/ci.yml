@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -21,10 +24,9 @@ jobs:
       - name: Lint
         run: ruff check .
 
-      - name: Unit + behavioral tests
+      - name: Unit + behavioral + CLI tests
         run: pytest tests -q
 
-      # THE GATE. If agent accuracy drops, the build fails. This is the whole
-      # point of having evals: prompt changes can no longer regress silently.
+      # THE GATE. If grounding or localization accuracy drops, the build fails.
       - name: Eval gate
-        run: pytest evals -q
+        run: python evals/runner.py

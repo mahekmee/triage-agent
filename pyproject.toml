@@ -1,14 +1,14 @@
 [project]
-name = "triage-agent"
-version = "0.1.0"
-description = "A production-style harness for one task: automated incident triage with an LLM agent."
+name = "cairn-agent"
+version = "0.2.0"
+description = "Grounded incident investigation: names the commit, file and symbol that caused an alert, with quotes that prove it."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Mahek Imtiyaz", email = "maherimtiyaz7@gmail.com" }]
-keywords = ["llm", "agents", "ai", "harness", "sre", "incident-response", "observability"]
+keywords = ["llm", "agents", "ai", "sre", "incident-response", "root-cause", "git", "observability"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
@@ -19,43 +19,45 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "pydantic>=2.7",
+    "pydantic>=2.7,<3",
 ]
 
 [project.optional-dependencies]
-anthropic = ["anthropic>=0.40"]
+anthropic = ["anthropic>=0.40,<1"]
 dev = [
-    "pytest>=8.0",
-    "ruff>=0.6",
+    "pytest>=8.0,<10",
+    "ruff>=0.6,<1",
 ]
 
 [project.scripts]
-triage = "triage_agent.cli:main"
+cairn = "cairn.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/Maherimtiyaz/triage-agent"
-Repository = "https://github.com/Maherimtiyaz/triage-agent"
-Issues = "https://github.com/Maherimtiyaz/triage-agent/issues"
+Homepage = "https://github.com/mahekmee/triage-agent"
+Repository = "https://github.com/mahekmee/triage-agent"
+Issues = "https://github.com/mahekmee/triage-agent/issues"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/triage_agent"]
+packages = ["src/cairn"]
 
 [tool.hatch.build.targets.sdist]
 include = [
     "/src",
     "/tests",
     "/evals",
-    "/victim",
+    "/fixtures",
     "/incidents",
     "/scripts",
+    "/docs",
     "/README.md",
     "/LICENSE",
     "/CHANGELOG.md",
     "/CONTRIBUTING.md",
+    "/SECURITY.md",
 ]
 
 [tool.ruff]
@@ -67,7 +69,7 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
-"victim/*" = ["E501"]
+"fixtures/demo_repo/build.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "evals"]

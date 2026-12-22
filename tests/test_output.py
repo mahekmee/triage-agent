@@ -1,19 +1,26 @@
-"""Output validation tests: the model is untrusted input."""
+﻿"""Output validation tests: the model is untrusted input."""
 
 from __future__ import annotations
 
 import json
 
-from triage_agent.output import parse_report
+from cairn.output import parse_report, retry_message
 
 VALID = {
     "severity": "SEV2",
     "summary": "Checkout error rate spiked to 35% after the 13:58 deploy.",
     "root_cause": "Deploy v2.4.1 regressed the payments client.",
     "confidence": 0.8,
-    "evidence": [{"source": "get_metric", "detail": "error_rate_pct 0.4 -> 35.0"}],
+    "evidence": [
+        {
+            "source": "get_metric",
+            "detail": "error_rate_pct 0.4 -> 35.0",
+            "quote": "14:05  35.0",
+        }
+    ],
     "suggested_fix": "Roll back to v2.4.0.",
-    "suspected_deploy": "v2.4.1",
+    "causal_change": None,
+    "past_context": None,
 }
 
 
@@ -21,6 +28,8 @@ def test_parses_bare_json() -> None:
     report, err = parse_report(json.dumps(VALID))
     assert err is None and report is not None
     assert report.severity == "SEV2"
+    assert report.evidence[0].quote == "14:05  35.0"
+    assert report.causal_change is None
 
 
 def test_parses_fenced_json_with_prose() -> None:
@@ -34,6 +43,13 @@ def test_rejects_missing_evidence() -> None:
     report, err = parse_report(json.dumps(bad))
     assert report is None
     assert err is not None and "evidence" in err
+
+
+def test_rejects_evidence_without_quote() -> None:
+    bad = {**VALID, "evidence": [{"source": "get_metric", "detail": "metric rose"}]}
+    report, err = parse_report(json.dumps(bad))
+    assert report is None
+    assert err is not None and "quote" in err
 
 
 def test_rejects_bad_confidence() -> None:
@@ -55,3 +71,27 @@ def test_accepts_optional_past_context() -> None:
     )
     assert err is None and report is not None
     assert report.past_context == "Matches the 2026-11-03 disk-full incident."
+
+
+def test_accepts_causal_change_and_rejects_missing_commit() -> None:
+    change = {
+        "commit": "98169d3642dc042f3b926ba9021edc80762c088b",
+        "path": "src/payments/client.py",
+        "symbol": "should_retry",
+        "summary": "RetryPolicy.should_retry always returns True.",
+    }
+    report, err = parse_report(json.dumps({**VALID, "causal_change": change}))
+    assert err is None and report is not None
+    assert report.causal_change is not None
+    assert report.causal_change.symbol == "should_retry"
+
+    report, err = parse_report(json.dumps({**VALID, "causal_change": {"path": "src/a.py"}}))
+    assert report is None
+    assert err is not None and "commit" in err
+
+
+def test_retry_message_contains_error_and_required_shape() -> None:
+    msg = retry_message("evidence.0.quote: missing")
+    assert "evidence.0.quote: missing" in msg
+    assert "Required shape" in msg
+    assert "causal_change" in msg

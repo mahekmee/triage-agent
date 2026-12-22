@@ -1,0 +1,6 @@
+"""Enables `python -m cairn <verb> ...`."""
+
+from cairn.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

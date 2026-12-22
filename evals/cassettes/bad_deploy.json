@@ -2,9 +2,11 @@
   "version": 1,
   "metadata": {
     "case": "bad_deploy",
-    "origin": "hand-written script; request hashes regenerated after adding past-incident memory to the system prompt",
-    "recorded_at": "2026-11-04T07:24:07+00:00",
-    "turns": 4,
+    "origin": "deterministic scripted benchmark (not a live-model recording)",
+    "model": "mock-model",
+    "task": "Alert: checkout error rate spiked to 35% at 14:05. Investigate.",
+    "recorded_at": "2026-12-21T06:31:47+00:00",
+    "turns": 6,
     "verifiable": true
   },
   "responses": [
@@ -24,11 +26,11 @@
       },
       "stop_reason": "tool_use",
       "usage": {
-        "input_tokens": 820,
-        "output_tokens": 35,
+        "input_tokens": 100,
+        "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "74a5aab54a5bec4a0a7d60aee0f2dd32c8f56eb02a06b4e105b8fee115e60336"
+      "request_hash": "d98a13b5ba607bd61af858f056412b794b95de63ed0bc0653d65e80838ce4429"
     },
     {
       "message": {
@@ -40,18 +42,18 @@
             "name": "query_logs",
             "arguments": {
               "level": "ERROR",
-              "limit": 20
+              "limit": 10
             }
           }
         ]
       },
       "stop_reason": "tool_use",
       "usage": {
-        "input_tokens": 1010,
-        "output_tokens": 40,
+        "input_tokens": 100,
+        "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "bfb1d51a930ec1ed713e7114bd546aa45f64dab9724f99567043567f562f59e8"
+      "request_hash": "541483a4f76cca9f38de70728df6e69b9ce7ccf91ee93be61a0a244842165c3d"
     },
     {
       "message": {
@@ -69,25 +71,70 @@
       },
       "stop_reason": "tool_use",
       "usage": {
-        "input_tokens": 1240,
-        "output_tokens": 38,
+        "input_tokens": 100,
+        "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "1e665998412a2694c6e617ac2eca25b9145eb87b27f26bbf8406814b00b1eb93"
+      "request_hash": "ba4b9c8715fdeef4ae59bba7165b7ba7ede6be4fe76dfe467ba4fd21a08f5118"
     },
     {
       "message": {
         "role": "assistant",
-        "content": "{\"severity\": \"SEV2\", \"summary\": \"Checkout error rate rose from 0.4% to 35% immediately after the 13:58 deploy, degrading the payments path.\", \"root_cause\": \"Deploy v2.4.1 regressed the payments client, producing upstream 500s from payments.\", \"confidence\": 0.83, \"evidence\": [{\"source\": \"list_deploys\", \"detail\": \"v2.4.1 rolled out at 13:58, minutes before onset\"}, {\"source\": \"query_logs\", \"detail\": \"ERROR upstream 500 from payments after 14:01\"}, {\"source\": \"get_metric\", \"detail\": \"error_rate_pct 0.4 -> 35.0\"}], \"suggested_fix\": \"Roll back to v2.4.0 and review the payments client refactor.\", \"suspected_deploy\": \"v2.4.1\"}",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "c4",
+            "name": "recent_changes",
+            "arguments": {
+              "limit": 5
+            }
+          }
+        ]
+      },
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_read_tokens": 0
+      },
+      "request_hash": "e63c3b52aa68d43f7e4e8a0814b3343f7945c6963d7342d0008c74e051a583d7"
+    },
+    {
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "c5",
+            "name": "show_change",
+            "arguments": {
+              "commit": "36a61634a10e793003315e56c23712bc71860919",
+              "path": "src/payments/client.py"
+            }
+          }
+        ]
+      },
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_read_tokens": 0
+      },
+      "request_hash": "369992fef9ec34cc6f86fdbe10482121d2dc07728b4f9337fb7766c23d0fba95"
+    },
+    {
+      "message": {
+        "role": "assistant",
+        "content": "{\"severity\": \"SEV2\", \"summary\": \"Checkout error rate rose to 35% after v2.4.1 deployed the unbounded payments retry change.\", \"root_cause\": \"Commit 36a6163 (Refactor payments client retry policy) changed RetryPolicy.should_retry to always return True, so payment failures retried until the client budget was exhausted and checkout errors reached 35%.\", \"confidence\": 0.9, \"evidence\": [{\"source\": \"query_logs\", \"detail\": \"payment upstream failures followed by retry budget exhaustion\", \"quote\": \"2026-10-17T14:01:12Z ERROR upstream 500 from payments: connection reset by peer\"}, {\"source\": \"get_metric\", \"detail\": \"error_rate_pct climbed from 0.4 to 35.0\", \"quote\": \"14:05  35.0\"}, {\"source\": \"show_change\", \"detail\": \"should_retry now always returns True instead of checking max_retries\", \"quote\": \"+        return True  # retry until upstream recovers\", \"ref\": \"src/payments/client.py:16\"}], \"suggested_fix\": \"Roll back v2.4.1 (commit 36a6163) and restore the bounded RetryPolicy.should_retry check.\", \"causal_change\": {\"commit\": \"36a61634a10e793003315e56c23712bc71860919\", \"path\": \"src/payments/client.py\", \"symbol\": \"should_retry\", \"summary\": \"RetryPolicy.should_retry always returns True, removing the max_retries bound.\"}, \"past_context\": null}",
         "tool_calls": []
       },
       "stop_reason": "end_turn",
       "usage": {
-        "input_tokens": 1500,
-        "output_tokens": 210,
+        "input_tokens": 200,
+        "output_tokens": 80,
         "cache_read_tokens": 0
       },
-      "request_hash": "c4a9619c33432eb2b862236e345c451d538a1ee30b3127a6685b928665d90147"
+      "request_hash": "13d8c8868ef581b5fa07c56b93b12be9c74150bb946ca40bdce90f51dd489109"
     }
   ]
 }

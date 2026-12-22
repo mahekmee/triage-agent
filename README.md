@@ -1,129 +1,51 @@
-# IncidentOps AI
+# Cairn
 
-> **IncidentOps AI is a Blameless Memory incident response agent designed for a Switch room.** It investigates alerts, and more importantly, it learns from past incidents stored alongside the room to solve future ones faster.
+> **Grounded incident investigation for git-backed services.** Cairn reads one alert, investigates with read-only telemetry and git tools, and reports the incident with verbatim evidence — including the commit, file and symbol that caused it when a code change is implicated.
 
-[![CI](https://github.com/Maherimtiyaz/triage-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Maherimtiyaz/triage-agent/actions/workflows/ci.yml)
+[![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-89%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-123%20passing-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-3%2F3-success)
 
-**One alert → one investigated incident → one human-approved Room Document → one more memory for next time.**
+> **Core invariant:** no claim without a quote, no memory without a grounded report, no causal claim without a change.
 
-On-call teams rarely lose incidents. They lose the **memory of incidents**. The next disk-full page starts from zero because the last disk-full postmortem is buried in a wiki, a chat thread, or somebody's head. This project turns each resolved incident into memory that the next investigation can cite.
+Cairn is a small, dependency-light harness for a 20–30 person engineering team that wants an agent it can audit. Every evidence item must quote an exact substring from a tool that actually ran. Every `causal_change` must name a real commit/path/symbol returned by a code tool and be backed by code-tool evidence. Every remembered incident must come from a grounded report, carry an explicit human approver, and be revalidated against the repository.
 
-### Scope
-
-This repository is the **runnable local harness**, not a Switch SDK integration. The Switch-room flow below is the collaboration model the harness is built around. Switch Console had Windows issues during the hackathon, so every command and result in this README was produced with the local fallback. No Switch API is called.
-
-What is **not** in this repo:
-
-- a live Switch Console integration;
-- a separate web dashboard (the local fallback is the CLI trace view plus the Markdown report);
-- autonomous remediation (the agent proposes; a human approves);
-- a verified real-model run (the optional providers are configurable, but the verification below uses the offline mock).
+The package is `cairn-agent` (module `cairn`, console script `cairn`). The repository is still hosted at [github.com/mahekmee/triage-agent](https://github.com/mahekmee/triage-agent); rename the project URL when the repository itself is renamed.
 
 ---
 
 ## What it does
 
-Given one alert string, IncidentOps AI:
+Given an alert string, Cairn:
 
-1. **Loads Blameless Memory** — reads the 3 newest `.md` files in `incidents/` and injects them into the system prompt with the line:
-   > Here are past incidents. If the current symptoms match, cite them in your report.
-2. **Investigates with read-only tools** — `query_logs`, `list_deploys`, `get_metric`, and sandboxed `read_file`, with budgets, retries, timeouts, and evidence validation.
-3. **Produces a schema-validated report** — severity, summary, root cause, confidence, cited evidence, proposed action, and an optional `past_context` citation.
-4. **Renders chat-ready Markdown** — `--format markdown`; `--quiet` makes stdout only the final report.
-5. **Records the resolution** — the scribe writes `incidents/INC-NNN.md` with cause, timeline, impact, and resolution, but only with `--approved`, and never over an existing file.
-6. **Proves it still works** — 89 tests and a 3/3 eval gate replay deterministic cassettes.
+1. **Retrieves relevant incident memory** — ranks Markdown notes in the memory directory by token overlap and supplies only the relevant ones to the model.
+2. **Investigates with read-only tools** — telemetry (`query_logs`, `list_deploys`, `get_metric`) and repository tools (`read_file`, `search_code`, `recent_changes`, `show_change`, `pickaxe`, `blame`).
+3. **Runs under hard bounds** — step, token and dollar budgets; per-tool timeouts; truncated tool output; provider retries with backoff; context compaction with an in-band notice.
+4. **Validates the report twice** — first against the `IncidentReport` schema, then against the transcript with the grounding verifier.
+5. **Renders a reviewable report** — JSON for machines or Markdown for chat/review. It proposes an action and never executes remediation.
+6. **Remembers only with approval** — `cairn remember --approved-by <person>` writes a new `INC-NNN.md`, revalidates the stored causal change against git, refuses overwrites, and rejects explicit blame language.
 
-The default provider is an offline mock. No API key, network, or paid model is required.
-
----
-
-## Architecture
-
-The diagram is the **intended Switch-room flow**. The local harness implements Triage, Blameless Memory, and Scribe. The Reviewer and Human Approval steps are represented in the report/approval contract, not as separate always-running agents.
-
-```mermaid
-flowchart LR
-    Chat["💬 Chat Channel<br/>alert + conversation"] --> Room["🏠 Switch Room<br/>shared incident memory"]
-    Room --> Triage["🩺 Role: Triage (Agent)<br/>investigate + cite evidence"]
-    Triage --> Reviewer["🔍 Role: Reviewer (Agent)<br/>challenge findings + reassignable"]
-    Reviewer --> Approval{"Human Approval<br/>approve or request changes"}
-    Approval -->|approved| Scribe["📝 Role: Scribe (Agent)<br/>writes Room Document"]
-    Approval -->|changes requested| Triage
-    Scribe --> Room
-    Room --> Chat
-```
-
-**Local mapping**
-
-| Room concept | Runnable local implementation |
-|---|---|
-| Shared incident memory | Markdown files in `incidents/`, injected into the prompt |
-| Triage agent | `python -m triage_agent` |
-| Reviewer challenge | Report is marked *Waiting for @reviewer and human approval* |
-| Human approval | `--approved` flag on the scribe |
-| Scribe | `python -m triage_agent.scribe` |
-| Room Document | `incidents/INC-NNN.md` |
-
-### Use of Switch
-
-Switch is not decoration around the agents. It is the shared state that makes the roles a team instead of three isolated prompts.
-
-Without Switch:
-
-- the agents **cannot share the room's incident memory**;
-- the **reviewer role cannot be reassigned** when an agent goes offline;
-- the **approval trail is lost**.
-
-The local fallback approximates the memory and approval parts with files and a required flag. It does **not** provide live role reassignment or a durable multi-agent audit log.
-
----
-
-## Blameless Memory
-
-Past incidents live in [`incidents/`](incidents/) as plain Markdown:
+The grounding contract in one line:
 
 ```text
-incidents/
-└── incident-2026-11-03-disk_full.md
+alert -> investigate -> schema-validated report -> transcript verifier -> human approval -> memory
 ```
-
-Before every investigation, the harness reads the **3 most recent incident files**, newest first, and injects them into the system prompt. When the mock provider sees an injected incident heading and a `## Root Cause` paragraph, it adds a `past_context` citation to the final report. A real model is expected to decide whether the symptoms actually match.
-
-The verified CLI output includes:
-
-```markdown
-**Past Context**
-Relevant past incident: incident-2026-11-03-disk_full.md: Log rotation failed: the `logrotate` configuration was not reloaded after the service's log path changed, so old archives accumulated until the volume filled.
-```
-
-The memory is blameless by design: it records systems, symptoms, evidence, and follow-ups — not individuals.
 
 ---
 
-## Setup from a clean clone
+## Quickstart
 
-### Verified environment
+Requires **Python 3.11+**, **git** on `PATH`, and a POSIX or Windows shell. Runtime dependencies are only `pydantic` (plus `anthropic` if you choose the Anthropic adapter).
 
-The install and verification commands below were run on **Windows with Python 3.12.10**, in a **fresh virtual environment**, using the working tree at this commit:
-
-- `python -m pytest -o addopts="" -q` → **89 passed**
-- `python evals/runner.py` → **PASSED 3/3 (100%)**
-- `ruff check .` → **All checks passed**
-
-The macOS/Linux commands use the same steps with `python3` and `source .venv/bin/activate`. They were not exercised in this Windows environment.
-
-### 1. Clone and install
+### Install from a clone
 
 Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/Maherimtiyaz/triage-agent.git
+git clone https://github.com/mahekmee/triage-agent.git
 cd triage-agent
-
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
@@ -132,289 +54,321 @@ python -m pip install -e ".[dev]"
 macOS / Linux:
 
 ```bash
-git clone https://github.com/Maherimtiyaz/triage-agent.git
+git clone https://github.com/mahekmee/triage-agent.git
 cd triage-agent
-
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
 ```
 
-No API key is required for the default mock provider.
+Add the optional Anthropic SDK with `pip install -e ".[dev,anthropic]"`. The OpenAI-compatible adapter uses the standard library's `urllib`, so it needs no extra package.
 
-> Settings come from process environment variables. `.env.example` documents them, but the harness does **not** auto-load a `.env` file. Export variables in your shell if you change providers.
-
-### 2. Verify the checkout
+### Verify the checkout
 
 ```bash
-python -m pytest -o addopts="" -q
-python evals/runner.py
 ruff check .
+pytest -q
+python evals/runner.py
 ```
 
-Expected:
+Expected shape of the eval gate:
 
 ```text
-89 passed
-
 case         status             pass  steps  cost     missing
 ------------------------------------------------------------------------
-bad_deploy   ok                 True  4      $0.0000  -
-slow_query   ok                 True  3      $0.0000  -
-disk_full    ok                 True  3      $0.0000  -
+bad_deploy   ok                 True  6      $0.0000  -
+slow_query   ok                 True  6      $0.0000  -
+disk_full    ok                 True  6      $0.0000  -
 ------------------------------------------------------------------------
 PASSED 3/3  (100%)
-
-All checks passed!
 ```
 
-The eval runner replays recorded cassettes. Each cassette is bound to a hash of the request that produced it, so a changed prompt or tool output fails as `cassette_stale` instead of silently replaying a stale answer.
+The evals run deterministic **scripted benchmark** cassettes against a freshly built demo repository. They are not recordings of a live language model; see [Benchmark honesty](#benchmark-and-evals).
 
-### 3. Run one investigation
+---
 
-Chat-ready Markdown, with no trace noise:
+## Try an investigation offline
+
+`--replay` needs no model, API key or network. Build the deterministic demo repository and replay the `disk_full` case:
 
 ```bash
-python -m triage_agent --format markdown --quiet "Alert: ingest halted at 02:16."
+python -c "from pathlib import Path; from fixtures.demo_repo.build import build_demo_repo; build_demo_repo(Path('.demo-repo'))"
+
+cairn triage --replay evals/cassettes/disk_full.json \
+  --repo .demo-repo \
+  --fixture fixtures/telemetry/disk_full.json \
+  --memory-dir fixtures/memory \
+  --format markdown \
+  "Alert: ingest halted with write failures at 02:16. Investigate."
 ```
 
-Actual output from the verified run:
+(With `make`, `make demo` builds `.demo-repo` and runs the same replay.)
+
+`--quiet --format markdown` prints only the report on stdout:
 
 ```markdown
 🚨 **INCIDENT REPORT**
 **Severity:** SEV2
-**Confidence:** 82.0%
+**Confidence:** 90.0%
 
 **Summary**
-Checkout began failing after the 13:58 deploy, affecting ~35% of traffic.
+Ingest halted at 02:16 after /data reached 99.6% and segment writes failed.
 
 **Root Cause**
-Deploy v2.4.1 regressed the payments client, causing a 35% error rate.
+Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.
+
+**Causal Change**
+- Commit: `4fd97a5d6db7508393d68da8b9da757e7249acf5`
+- File: `src/ingest/config.py`
+- Symbol: `LOG_DIR`
+- What changed: LOG_DIR moved under /data without updating the logrotate path.
 
 **Past Context**
-Relevant past incident: incident-2026-11-03-disk_full.md: Log rotation failed: the `logrotate` configuration was not reloaded after the service's log path changed, so old archives accumulated until the volume filled.
+incident-2026-11-03-disk_full.md: the prior disk-full was caused by log rotation not covering the service's log path.
 
 **Evidence**
-- v2.4.1 deployed at 13:58, minutes before onset (Source: list_deploys)
-- ERROR 'upstream 500 from payments' after 14:00 (Source: query_logs)
-- error_rate_pct rose from 0.4 to 35.0 (Source: get_metric)
+- ingest segment write failed with no space left on device (source: query_logs)
+  > 2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device
+- disk_pct climbed from 88.0 to 99.6 (source: get_metric)
+  > 02:18  99.6
+- LOG_DIR moved from /var/log/ingest to /data/ingest/logs (source: show_change, ref: src/ingest/config.py:6)
+  > +LOG_DIR = "/data/ingest/logs"
 
 **Proposed Action**
-Roll back to v2.4.0 and investigate the payments client change.
+Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.
 
-*Waiting for @reviewer and human approval before executing.*
+*Waiting for human review and approval before executing.*
 ```
 
-`--quiet` suppresses the trace, cost summary, result banner, and recording diagnostics. On failure, stdout stays empty and diagnostics go to stderr.
+This output is validated by the grounding verifier before it is printed.
 
-### 4. Open the local fallback "dashboard"
+### Use a live model
 
-The local fallback UI is dashboard/room.html — a single-page simulation of the Switch room, used for the demo video because Switch Console’s background controller could not spawn the agent on Windows.
+There is no implicit mock or canned report. `cairn triage` needs either a configured live provider or `--replay`.
+
+Anthropic:
 
 ```bash
-python -m triage_agent "Alert: ingest halted at 02:16."
+export CAIRN_PROVIDER=anthropic
+export CAIRN_MODEL=claude-sonnet-4-5
+export ANTHROPIC_API_KEY=sk-ant-...
+cairn triage --repo .demo-repo --fixture fixtures/telemetry/disk_full.json \
+  --memory-dir fixtures/memory "Alert: ingest halted at 02:16. Investigate."
 ```
 
-It prints each model call, tool call, latency, token count, cost, and terminal status. This is the same information a dashboard would show, without a browser or Switch Console.
-
-### 5. Wrapper scripts
-
-The wrappers accept one alert argument, run the Markdown/quiet path, and exit `0` on success or `1` on failure.
-
-Windows (verified):
-
-```powershell
-.\scripts\run_triage.ps1 "checkout error rate 35%"
-```
-
-Shell (verified here under WSL using the Windows venv):
+Any OpenAI-compatible `POST /v1/chat/completions` endpoint (Ollama, vLLM, LM Studio, OmniRoute, OpenRouter, …):
 
 ```bash
-bash ./scripts/run_triage.sh "checkout error rate 35%"
+export CAIRN_PROVIDER=openai-compatible
+export CAIRN_BASE_URL=http://127.0.0.1:11434/v1
+export CAIRN_MODEL=your-model
+export CAIRN_API_KEY=          # blank for local Ollama
+cairn triage --repo .demo-repo --fixture fixtures/telemetry/disk_full.json \
+  --memory-dir fixtures/memory "Alert: ingest halted at 02:16. Investigate."
 ```
 
-On macOS/Linux the wrapper uses `.venv/bin/activate`; that native path was not exercised in this Windows environment.
-
-### 6. Write a Room Document with the scribe
-
-The scribe refuses to write without explicit approval, refuses to overwrite an existing file, and rejects explicit blame language.
+Record a live run and immediately verify that the cassette replays with the same status and step count:
 
 ```bash
-python -m triage_agent.scribe \
-  --cause "Log rotation failed after the service log path changed." \
-  --timeline "02:16 alert; 02:22 cause identified; 02:40 disk restored." \
-  --impact "Ingest paused for 24 minutes; no data loss." \
-  --resolution "Cleared old archives and reloaded logrotate." \
-  --approved \
-  --incidents-dir .\tmp-incidents
+cairn triage --record /tmp/disk_full.json --repo .demo-repo \
+  --fixture fixtures/telemetry/disk_full.json --memory-dir fixtures/memory \
+  "Alert: ingest halted at 02:16. Investigate."
 ```
 
-Verified output:
-
-```text
-tmp-incidents\INC-001.md
-```
-
-The file format is:
-
-```markdown
-# Incident: INC-001 — 2026-11-04
-
-**Status:** Resolved
-
-## Cause
-
-Log rotation failed after the service log path changed.
-
-## Timeline
-
-02:16 alert; 02:22 cause identified; 02:40 disk restored.
-
-## Impact
-
-Ingest paused for 24 minutes; no data loss.
-
-## Resolution
-
-Cleared old archives and reloaded logrotate.
-
-> This document is blameless: it focuses on systems and contributing factors, not people.
-```
-
-Without `--approved`:
-
-```text
-scribe: explicit approval required: pass --approved (or approved=True)
-exit 1
-```
-
-With blameful content:
-
-```text
-scribe: cause contains blameful or identifying language; rewrite it in system-focused, blameless terms
-exit 1
-```
-
-Overwrite refusal is covered by the test suite. IDs scan only files named `INC-<digits>.md`, so the legacy `incident-2026-11-03-disk_full.md` memory note does not affect numbering.
+`--record` refuses to run under the test-only `mock` provider. It saves only successful model responses and binds every response to a SHA-256 hash of the exact request that produced it. `--replay` recomputes that hash and reports `cassette_stale` if the system prompt, memory retrieval, tool schemas or tool output changed.
 
 ---
 
-## Demo: 3-minute walkthrough
+## CLI reference
 
-No video file is committed. This is the sequence the 3-minute demo follows:
+```text
+cairn triage <alert...> [options]     investigate one alert
+cairn remember --report FILE ...      write an approved incident note
+cairn memory [query...] [--verify]    list, search or revalidate notes
+cairn bench                           run the benchmark / eval gate
+```
 
-| Time | What happens |
+`cairn "<alert>"` is a convenience alias for `cairn triage "<alert>"`.
+
+### `cairn triage`
+
+```text
+cairn triage "Alert: ..." [--repo PATH] [--fixture PATH] [--memory-dir PATH]
+                           [--format json|markdown] [--quiet]
+                           [--replay PATH | --record PATH]
+```
+
+- Default output is the trace, a summary and the report as JSON.
+- `--format markdown` renders the report for chat or review.
+- `--quiet` suppresses trace/banners; it defaults to Markdown, prints only the report on stdout, and sends diagnostics to stderr. Explicit `--format json` gives pure JSON.
+- `--replay PATH` runs from a verifiable cassette (no model or network).
+- `--record PATH` runs a live provider, saves a cassette, and verifies its replay.
+- Exit code is `0` only when the run reaches status `ok` (and, for `--record`, verification succeeds).
+
+### `cairn remember`
+
+```text
+cairn remember --report PATH|- --approved-by NAME [--resolution TEXT]
+               [--repo PATH] [--memory-dir PATH]
+```
+
+- Requires a schema-valid `IncidentReport` JSON file (or `-` for stdin) and an explicit non-blank `--approved-by`.
+- Rejects ungrounded reports (no evidence), reports with an unverifiable `causal_change`, blameful or identifying language, and never overwrites an existing `INC-NNN.md`.
+- Writes a new `INC-NNN.md` into the memory directory (default `incidents/`) and prints its path.
+
+### `cairn memory`
+
+```text
+cairn memory [query...] [--verify] [--repo PATH] [--memory-dir PATH]
+```
+
+- With no query, lists every note in the memory directory. With a query, shows retrieval matches using the same scoring as triage.
+- `--verify` checks each stored causal change against `--repo`: the commit must exist, the recorded path must exist at that commit, and the symbol must appear in that file. A stale record makes the command exit `1` and prints `verify: STALE`.
+
+### `cairn bench`
+
+Runs the repo-local benchmark in `evals/runner.py` and exits non-zero if any case regresses. It needs a source checkout (the benchmark fixtures and demo-repo builder are not packaged in the wheel).
+
+---
+
+## Code intelligence
+
+Code tools are read-only helpers over a local git repository. They invoke git with an argv list (never a shell), literal pathspecs, a wall-clock timeout, bounded output and relative-path validation. Author names/emails are deliberately not returned, keeping records system-focused.
+
+| Tool | Purpose |
 |---|---|
-| **0:00–0:25** | A disk-full alert lands in the chat channel. The local incident memory already contains a past disk-full caused by failed log rotation. |
-| **0:25–0:55** | Triage runs: `list_deploys`, `query_logs`, and `get_metric` against the victim fixtures. The terminal trace shows every step. |
-| **0:55–1:30** | The report is rendered as Markdown. It cites evidence by tool name and includes **Past Context** pointing at the prior incident. |
-| **1:30–2:00** | The report shows the reviewer/human-approval gate. Nothing is executed. |
-| **2:00–2:25** | A human approves. The scribe is invoked with `--approved`. |
-| **2:25–2:50** | The scribe writes `INC-001.md` with cause, timeline, impact, resolution, and a blameless footer. |
-| **2:50–3:00** | The next run loads that document as Blameless Memory, demonstrating the loop. |
+| `query_logs` | Search telemetry log lines by level and/or substring, newest first |
+| `list_deploys` | List recent deploys with timestamp, version and commit |
+| `get_metric` | Fetch a named time series (`disk_pct`, `error_rate_pct`, `db_connections`, …) |
+| `read_file` | Read a text file inside the repository sandbox |
+| `search_code` | `git grep` tracked files at HEAD for a regex |
+| `recent_changes` | Recent commits with hash, date, subject and changed files; filter by paths/date |
+| `show_change` | One commit's metadata and unified diff (optionally one path) |
+| `pickaxe` | `git log -S` to find commits that changed occurrences of a literal string |
+| `blame` | Commit, date, summary and code for one line (no author identity) |
+| `run_cmd` | Disabled by default; requires `CAIRN_ALLOW_RUN_CMD=1` plus an argv allowlist |
+
+Telemetry fixtures are loaded by the telemetry tools only. They live outside the repository sandbox so `read_file` cannot read an incident's answer key. Path resolution uses `Path.resolve()` and containment checks rather than string prefixes, blocking `..` traversal and symlink-style sibling escapes.
 
 ---
 
-## Existed before the hackathon / Built during the hackathon
+## The grounding contract
 
-### Existed before the hackathon
+Schema validation proves a report is well-formed. The verifier in `src/cairn/verify.py` proves it is faithful to the transcript:
 
-At the pre-hackathon commit `46ab73d` (2026-10-25), these were already present and working. I re-ran the suite from a detached worktree: **54 tests passed** and **evals passed 3/3**.
+1. Every `evidence[].source` is the exact name of a tool that was called **successfully** during this run.
+2. Every `evidence[].quote` is a verbatim substring of that tool's recorded result (case and whitespace preserved; no paraphrase).
+3. If `causal_change` is set:
+   - `commit` is a 7–40 character hex SHA;
+   - at least one evidence item cites a code tool;
+   - the commit (and path, when supplied) appears in a code-tool result actually returned this run;
+   - the symbol, when supplied, appears in that output for the matching commit;
+   - any commit SHA cited in `root_cause` must match `causal_change.commit`.
+4. If `past_context` is set, it must name an incident note that was supplied to the model for this run.
 
-- the bounded agent loop with step/cost budgets, context compaction, retries, and terminal statuses;
-- tool schemas and guarded dispatch with deny-by-default policy, path sandboxing, timeouts, and truncation;
-- schema-validated `IncidentReport` (without `past_context`);
-- trace, token, latency, and cost accounting;
-- the mock provider, record/replay cassettes with request hashes, and Anthropic/OpenAI-compatible adapters;
-- the victim service fixtures and the three golden incident evals;
-- CI, architecture docs, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and the `Makefile`.
+Schema or grounding errors are fed back to the model as a retry message. The loop retries at most twice and then ends with a first-class terminal status rather than accepting a plausible-sounding but unproven report.
 
-### Built during the hackathon
+Terminal statuses: `ok`, `invalid_output`, `ungrounded`, `budget_exhausted`, `provider_error`, `cassette_stale`.
 
-- **Blameless Memory**: the `incidents/` note, the 3-newest loader, the exact prompt line, the optional `past_context` schema field, and mock citation extraction from the injected prompt.
-- **Markdown output**: `formatters.py`, plus CLI `--format markdown` and `--quiet`.
-- **Scribe**: `scribe.py` with auto-incrementing `INC-NNN` IDs, exclusive writes, `--approved`, and explicit blame-language checks.
-- **Wrappers**: `scripts/run_triage.ps1` and `scripts/run_triage.sh`.
-- **Tests**: Markdown/quiet/harness-level output tests, Blameless Memory tests, and scribe tests. The current tree has **89 tests**, all verified above.
-- **Packaging and docs**: `incidents/` and `scripts/` included in the source distribution; this README rewrite.
+---
 
-Not built during the hackathon: a live Switch Console integration, a web dashboard, multi-agent orchestration, or a verified real-model run.
+## Incident memory
+
+Memory is plain Markdown with optional `---` frontmatter, so it is human-readable, diffable and git-friendly. There is no vector database or embedding service.
+
+- **Retrieval** scores notes by shared tokens across filename, frontmatter and body, and requires a minimum score to keep a single generic word from pulling an unrelated incident into every prompt. Only the top few matches are injected; no match means no memory section.
+- **Writing** goes through `cairn remember` only. The note is created exclusively as `INC-NNN.md` (never overwriting an existing file), records the approver, causal commit/path/symbol and verbatim evidence quotes, and rejects blameful or identifying language. This filter is a guardrail, not a replacement for human review.
+- **Revalidation** checks stored commits against the repository during `remember` and again during `cairn memory --verify`. A note whose commit disappears or whose recorded symbol/path no longer matches is reported as stale.
+
+The repository includes one example note in [`incidents/`](incidents/); the isolated fixture copy used by tests and evals lives in [`fixtures/memory/`](fixtures/memory/).
+
+---
+
+## Benchmark and evals
+
+The bundled eval has three cases, each backed by a real deterministic git repository built by `fixtures/demo_repo/build.py` with fixed content, author/committer dates and LF bytes so commit SHAs are stable:
+
+| Case | Planted change | Expected localization |
+|---|---|---|
+| `bad_deploy` | `RetryPolicy.should_retry` always returns `True` | `src/payments/client.py` / `should_retry` |
+| `slow_query` | `pending_orders` switches to `SELECT *` + `fetchall()` | `src/orders/repository.py` / `pending_orders` |
+| `disk_full` | `LOG_DIR` moves under `/data` without updating logrotate | `src/ingest/config.py` / `LOG_DIR` |
+
+For each case the scorer checks status `ok`, required keywords in the explanation, exact planted commit/path/symbol, and at least one code-tool evidence item. The gate requires 3/3.
+
+**Honesty note:** the committed cassettes in `evals/cassettes/` are **deterministic scripted benchmarks, not live-model recordings**. `scripts/build_cassettes.py` generates them by driving scripted tool calls against the real demo-repo tools and asserting every quote exists before recording. Their metadata says so explicitly. They still carry request hashes, so prompt, tool-schema, telemetry or memory drift shows up as `cassette_stale` instead of silently passing. The Anthropic and OpenAI-compatible adapters are covered by unit tests for wire conversion and connection failures; CI makes no live model calls. Use `--record` to capture and verify live-model runs to extend the benchmark.
+
+Regenerate the scripted cassettes after changing prompts, tool schemas, telemetry or memory inputs that affect requests:
+
+```bash
+python scripts/build_cassettes.py
+```
 
 ---
 
 ## Configuration
 
-All settings are environment-driven.
+All settings come from process environment variables. `.env.example` documents them, but Cairn does **not** auto-load a `.env` file; export variables in your shell.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TRIAGE_PROVIDER` | `mock` | `mock`, `anthropic`, or `openai-compatible` |
-| `TRIAGE_MODEL` | `mock-model` | Model id; drives pricing lookup |
-| `TRIAGE_BASE_URL` | `http://127.0.0.1:11434/v1` | Endpoint for `openai-compatible` |
-| `TRIAGE_API_KEY` | — | Key for `openai-compatible`; blank for local Ollama |
-| `ANTHROPIC_API_KEY` | — | Required only for `anthropic` |
-| `TRIAGE_VICTIM_ROOT` | `victim` | Sandbox root the agent may read |
-| `TRIAGE_ALLOWED_TOOLS` | `query_logs,list_deploys,get_metric,read_file` | Comma-separated allowlist |
-| `TRIAGE_ALLOW_RUN_CMD` | `0` | Enables the `run_cmd` tool |
-| `TRIAGE_MAX_STEPS` | `25` | Hard step ceiling |
-| `TRIAGE_MAX_COST_USD` | `1.0` | Hard spend ceiling |
-| `TRIAGE_TOOL_TIMEOUT_S` | `10` | Per-tool wall clock |
+| `CAIRN_PROVIDER` | unset | `anthropic` or `openai-compatible`; required for live `triage` |
+| `CAIRN_MODEL` | unset (`claude-sonnet-4-5` for `anthropic`) | Model id; also drives pricing lookup |
+| `CAIRN_BASE_URL` | `http://127.0.0.1:11434/v1` | Endpoint for `openai-compatible` |
+| `CAIRN_API_KEY` | unset | Bearer key for `openai-compatible` (blank for local Ollama) |
+| `ANTHROPIC_API_KEY` | unset | Required for `anthropic` |
+| `CAIRN_REPO` | `.` | Git repository under investigation; sandbox root for `read_file` and code tools |
+| `CAIRN_FIXTURE` | unset | Telemetry JSON fixture path for this incident (keep outside the repo sandbox) |
+| `CAIRN_MEMORY_DIR` | `incidents` | Incident memory directory |
+| `CAIRN_ALLOWED_TOOLS` | all nine non-dangerous tools | Comma-separated tool allowlist |
+| `CAIRN_ALLOW_RUN_CMD` | `0` | Enables the disabled-by-default `run_cmd` tool |
+| `CAIRN_MAX_STEPS` | `25` | Hard model-call step ceiling |
+| `CAIRN_MAX_COST_USD` | `1.0` | Hard spend ceiling |
+| `CAIRN_TOOL_TIMEOUT_S` | `10.0` | Default per-tool wall clock (seconds) |
+| `CAIRN_PRICE_INPUT_PER_M` | model pricing | Override USD per 1M input tokens for unlisted/self-hosted models |
+| `CAIRN_PRICE_OUTPUT_PER_M` | model pricing | Override USD per 1M output tokens |
 
-The optional real-model paths were not exercised in the verification runs above. The default mock path is the one covered by tests, evals, and the CLI output shown here.
+Unknown models are priced at zero unless overridden, so the step and token budgets still bound the run. The `mock` provider is test-only and never selected implicitly by the CLI.
 
 ---
 
-## Testing and evals
+## Security and scope
 
-```bash
-python -m pytest -o addopts="" -q   # 89 tests
-python evals/runner.py              # 3/3 golden incidents
-ruff check .                        # lint
-```
-
-The 7 harness-level tests in `tests/test_harness_output.py` run the real CLI with the deterministic mock provider and assert:
-
-- Markdown output is chat-ready;
-- `--quiet` puts only the report on stdout, with diagnostics on stderr;
-- quiet defaults to Markdown but honors an explicit `--format json`;
-- the report cites the repository incident memory;
-- only the 3 newest incident files are cited;
-- missing memory produces no `Past Context` section.
-
-The formatter unit tests cover the exact Markdown block and section ordering. The memory tests cover loading, prompt injection, and mock citation. The scribe tests cover ID generation, format, approval, overwrite, and blameful-content refusals.
+- **Read-only by construction.** Cairn proposes `suggested_fix`; it does not execute remediation. `run_cmd` is off by default and gated by a feature flag plus argv allowlist.
+- **Prompt injection remains in scope.** Logs, diffs and repository files are untrusted data. Output truncation, grounding verification and the absence of remediation limit blast radius, but a real-world deployment should still treat tool output as potentially adversarial.
+- **Provider data flow.** A live run sends the alert, retrieved memory, tool schemas and tool results to your configured model provider. Local OpenAI-compatible endpoints keep that traffic local. Traces and cassettes can contain tool output; treat them as potentially sensitive and redact before sharing.
+- **No live-model verification in this repository's CI.** The default checks are offline. See [SECURITY.md](SECURITY.md) for the security policy and [CONTRIBUTING.md](CONTRIBUTING.md) for development rules.
 
 ---
 
 ## Project layout
 
 ```text
-src/triage_agent/
-  cli.py           run one investigation; --format, --quiet, replay/record
-  formatters.py    Markdown report rendering
-  loop.py          bounded agent loop + Blameless Memory injection
-  output.py        IncidentReport schema + validation
-  providers.py     mock / record-replay / Anthropic / OpenAI-compatible
-  scribe.py        write incidents/INC-NNN.md with approval and refusals
-  tools.py         schemas + guarded dispatch
-  guardrails.py    policy, sandbox, budget accounting
-  tracing.py       trace events + summary
-  context.py       context compaction
-incidents/         incident memory (past notes + new Room Documents)
-scripts/           run_triage.ps1 / run_triage.sh wrappers
-victim/            the toy service you own and can break
-evals/             golden dataset, scorer, cassettes
-tests/             unit, behavioral, and harness-level tests
+src/cairn/
+  cli.py           triage / remember / memory / bench verbs
+  loop.py          bounded agent loop, retries, verification integration
+  verify.py        transcript grounding verifier
+  output.py        IncidentReport schema + parsing
+  tools.py         tool schemas, guarded dispatch, truncation
+  codeintel.py     read-only git helpers (search, log, show, pickaxe, blame)
+  guardrails.py    policy, sandboxing, budget accounting
+  memory.py        retrieval, approved writes, blameless filter, revalidation
+  providers.py     mock/replay/record, Anthropic, OpenAI-compatible adapters
+  context.py       deterministic context compaction
+  tracing.py       trace events, summary, JSON dump
+  telemetry.py     fixture loader kept outside the repo sandbox
+fixtures/
+  demo_repo/       deterministic git repository builder + planted regressions
+  telemetry/       incident telemetry fixtures
+  memory/          isolated memory fixture for evals
+evals/             dataset, scorer, gate, scripted cassettes
+scripts/           cassette regeneration
+tests/             unit, behavioral and CLI tests
+incidents/         default incident memory directory (one example note)
 docs/              architecture deep-dive
 ```
 
----
-
-## Further reading
-
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — full run diagram, data flow, and invariants
-- [`SECURITY.md`](SECURITY.md) — sandboxing, prompt injection, and secrets
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — change workflow and commit style
-- [`CHANGELOG.md`](CHANGELOG.md) — what shipped
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for run flow, seams and invariants, [`SECURITY.md`](SECURITY.md) for the threat model, [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, and [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 ## License
 

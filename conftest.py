@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
@@ -9,19 +11,45 @@ for p in (SRC, ROOT):
         sys.path.insert(0, str(p))
 
 import pytest  # noqa: E402
+from fixtures.demo_repo.build import build_demo_repo  # noqa: E402
 
-from triage_agent.guardrails import Policy  # noqa: E402
+from cairn.config import DEFAULT_TOOLS  # noqa: E402
+from cairn.guardrails import Policy  # noqa: E402
+
+FIXTURES = ROOT / "fixtures"
+
+
+@pytest.fixture(scope="session")
+def repo_data(tmp_path_factory):
+    repo = tmp_path_factory.mktemp("cairn-demo-repo")
+    shas = build_demo_repo(repo)
+    return repo, shas
 
 
 @pytest.fixture
-def victim_root() -> Path:
-    return ROOT / "victim"
+def repo_root(repo_data) -> Path:
+    return repo_data[0]
 
 
 @pytest.fixture
-def policy(victim_root: Path) -> Policy:
+def repo_shas(repo_data) -> dict[str, str]:
+    return repo_data[1]
+
+
+@pytest.fixture
+def telemetry_dir() -> Path:
+    return FIXTURES / "telemetry"
+
+
+@pytest.fixture
+def memory_fixture_dir() -> Path:
+    return FIXTURES / "memory"
+
+
+@pytest.fixture
+def policy(repo_root: Path) -> Policy:
     return Policy(
-        allowed_tools=frozenset({"query_logs", "list_deploys", "get_metric", "read_file"}),
+        allowed_tools=frozenset(DEFAULT_TOOLS),
         allow_run_cmd=False,
-        sandbox_root=victim_root,
+        sandbox_root=repo_root,
     )

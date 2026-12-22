@@ -1,0 +1,327 @@
+"""Cairn CLI.
+
+    cairn triage "Alert: checkout error rate spiked to 35% at 14:05." --repo .
+    cairn triage "..." --replay evals/cassettes/disk_full.json --format markdown
+    cairn remember --report report.json --approved-by alice --repo .
+    cairn memory [query] [--verify]
+    cairn bench
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from contextlib import suppress
+from pathlib import Path
+
+from cairn.config import Settings, load_settings
+from cairn.formatters import format_incident_report
+from cairn.loop import build_provider, run
+from cairn.memory import (
+    MemoryError,
+    load_entries,
+    retrieve,
+    revalidate,
+    write_incident,
+)
+from cairn.output import IncidentReport
+from cairn.providers import MockProvider, RecordingProvider
+from cairn.types import Budget
+
+LIVE_PROVIDERS = {"anthropic", "openai-compatible", "openai_compatible", "openai", "ollama",
+                  "omniroute", "lmstudio", "vllm"}
+
+
+def _configure_stdout_for_markdown() -> None:
+    """Let Windows consoles print the report instead of crashing on cp1252."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is None:
+        return
+    with suppress(OSError, ValueError):
+        reconfigure(encoding="utf-8")
+
+
+def _replay_matches(
+    cassette: str, task: str, settings: Settings, expected: tuple[str, int]
+) -> bool:
+    """Re-run the task from the cassette; compare status and step count."""
+    replay = MockProvider.from_cassette(cassette)
+    budget = Budget(max_steps=settings.max_steps, max_cost_usd=settings.max_cost_usd)
+    result = run(task, provider=replay, settings=settings, budget=budget)
+    steps = result.budget.steps_used if result.budget else 0
+    return (result.status, steps) == expected
+
+
+def _fail(message: str, code: int = 2) -> int:
+    print(f"cairn: {message}", file=sys.stderr)
+    return code
+
+
+def _apply_overrides(settings: Settings, args: argparse.Namespace) -> Settings:
+    if getattr(args, "repo", None):
+        settings.repo_root = args.repo
+    if getattr(args, "fixture", None) is not None:
+        settings.fixture_path = args.fixture or ""
+    if getattr(args, "memory_dir", None):
+        settings.memory_dir = args.memory_dir
+    return settings
+
+
+# --------------------------------------------------------------------------- #
+# triage
+# --------------------------------------------------------------------------- #
+
+
+def _cmd_triage(args: argparse.Namespace) -> int:
+    task = " ".join(args.alert).strip()
+    if not task:
+        return _fail("triage needs an alert string")
+    settings = _apply_overrides(load_settings(), args)
+    output_format = (args.format or ("markdown" if args.quiet else "json")).lower()
+
+    recorder: RecordingProvider | None = None
+    try:
+        if args.replay:
+            provider = MockProvider.from_cassette(args.replay)
+        elif args.record:
+            if settings.provider.strip().lower() not in LIVE_PROVIDERS:
+                return _fail(
+                    "--record needs a live model: set CAIRN_PROVIDER=openai-compatible "
+                    "(CAIRN_MODEL, CAIRN_BASE_URL) or CAIRN_PROVIDER=anthropic first"
+                )
+            recorder = RecordingProvider(
+                build_provider(settings),
+                args.record,
+                metadata={
+                    "provider": settings.provider,
+                    "model": settings.model,
+                    "task": task,
+                },
+            )
+            provider = recorder
+        else:
+            provider = None  # run() builds the configured live provider or fails
+    except Exception as exc:  # bad cassette path, missing key, etc.
+        return _fail(str(exc))
+
+    budget = Budget(max_steps=settings.max_steps, max_cost_usd=settings.max_cost_usd)
+    result = run(task, provider=provider, settings=settings, budget=budget)
+
+    if not args.quiet:
+        print("=" * 72)
+        print("TRACE")
+        print("=" * 72)
+        if result.trace:
+            print(result.trace.render())
+            print("-" * 72)
+            print(json.dumps(result.trace.summary(), indent=2))
+        print("=" * 72)
+        print(f"RESULT: {result.status}")
+        if result.status == "ok":
+            print("GROUNDING: verified (every evidence quote matched a tool result)")
+        print("=" * 72)
+
+    if result.report:
+        if output_format == "markdown":
+            _configure_stdout_for_markdown()
+            print(format_incident_report(result.report.model_dump()))
+        else:
+            print(result.report.model_dump_json(indent=2))
+    elif args.quiet:
+        if result.reason:
+            print(f"reason: {result.reason}", file=sys.stderr)
+        if result.raw_output:
+            print(f"raw: {result.raw_output[:500]}", file=sys.stderr)
+    else:
+        print(f"reason: {result.reason}")
+        if result.raw_output:
+            print(f"raw: {result.raw_output[:500]}")
+
+    if recorder is not None:
+        path = recorder.save()
+        expected = (result.status, result.budget.steps_used if result.budget else 0)
+        verified = _replay_matches(str(path), task, settings, expected)
+        if not args.quiet:
+            print("-" * 72)
+            print(f"RECORDED  {len(recorder.responses)} model responses -> {path}")
+            print(
+                "VERIFIED  cassette replays with identical status and step count"
+                if verified
+                else "WARNING   replay diverged from the recorded run; do not trust this cassette"
+            )
+        elif not verified:
+            print(
+                "WARNING   replay diverged from the recorded run; do not trust this cassette",
+                file=sys.stderr,
+            )
+        if not verified:
+            return 1
+
+    return 0 if result.status == "ok" else 1
+
+
+# --------------------------------------------------------------------------- #
+# remember
+# --------------------------------------------------------------------------- #
+
+
+def _cmd_remember(args: argparse.Namespace) -> int:
+    settings = _apply_overrides(load_settings(), args)
+    try:
+        raw = sys.stdin.read() if args.report == "-" else Path(args.report).read_text("utf-8")
+    except OSError as exc:
+        return _fail(f"cannot read report: {exc}")
+    try:
+        report = IncidentReport.model_validate_json(raw)
+    except ValueError as exc:
+        return _fail(f"report is not a valid IncidentReport JSON: {exc}")
+
+    if report.causal_change:
+        ok, note = revalidate(
+            {
+                "causal_commit": report.causal_change.commit,
+                "causal_path": report.causal_change.path or "-",
+                "causal_symbol": report.causal_change.symbol or "-",
+            },
+            Path(settings.repo_root).expanduser().resolve(),
+        )
+        if not ok:
+            return _fail(f"refusing to remember unverifiable causal change: {note}")
+
+    try:
+        path = write_incident(
+            report,
+            approved_by=args.approved_by,
+            incidents_dir=Path(settings.memory_dir).expanduser(),
+            resolution=args.resolution,
+        )
+    except MemoryError as exc:
+        return _fail(str(exc), code=1)
+    print(path)
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# memory
+# --------------------------------------------------------------------------- #
+
+
+def _root_cause_excerpt(body: str, limit: int = 110) -> str:
+    marker = "## Root Cause"
+    if marker in body:
+        rest = body.split(marker, 1)[1].strip()
+        paragraph = rest.split("\n\n", 1)[0]
+        text = " ".join(paragraph.split())
+    else:
+        text = " ".join(body.split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _cmd_memory(args: argparse.Namespace) -> int:
+    settings = _apply_overrides(load_settings(), args)
+    directory = Path(settings.memory_dir).expanduser()
+    if args.query:
+        entries = retrieve(" ".join(args.query), directory, limit=10)
+        if not entries:
+            print("no matching incidents")
+            return 0
+    else:
+        entries = load_entries(directory)
+    all_ok = True
+    for entry in entries:
+        meta = entry.meta
+        print(entry.name)
+        header = "  ".join(
+            f"{key}={meta[key]}" for key in ("id", "date", "severity", "approved_by")
+            if meta.get(key)
+        )
+        if header:
+            print(f"  {header}")
+        if meta.get("causal_commit") and meta["causal_commit"] != "-":
+            print(
+                f"  change: {meta['causal_commit']} "
+                f"{meta.get('causal_path', '-')} {meta.get('causal_symbol', '-')}".rstrip()
+            )
+        print(f"  cause: {_root_cause_excerpt(entry.body)}")
+        if args.verify:
+            ok, note = revalidate(entry.meta, Path(settings.repo_root).expanduser().resolve())
+            all_ok = all_ok and ok
+            print(f"  verify: {'ok' if ok else 'STALE'} — {note}")
+    return 0 if all_ok else 1
+
+
+# --------------------------------------------------------------------------- #
+# bench
+# --------------------------------------------------------------------------- #
+
+
+def _cmd_bench(args: argparse.Namespace) -> int:
+    root = Path(__file__).resolve().parents[2]
+    runner = root / "evals" / "runner.py"
+    if not runner.is_file():
+        return _fail(
+            "bench dataset is in the source checkout (evals/runner.py); "
+            "run `cairn bench` from a clone of the repository"
+        )
+    sys.path.insert(0, str(root))
+    from evals.runner import main as bench_main
+
+    return bench_main()
+
+
+# --------------------------------------------------------------------------- #
+# parser
+# --------------------------------------------------------------------------- #
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="cairn", description="Grounded incident investigation.")
+    sub = parser.add_subparsers(dest="verb", required=True)
+
+    t = sub.add_parser("triage", help="investigate one alert")
+    t.add_argument("alert", nargs="+", help="alert text")
+    t.add_argument("--repo", help="repository under investigation (default CAIRN_REPO or .)")
+    t.add_argument("--fixture", help="telemetry JSON fixture for this incident")
+    t.add_argument("--memory-dir", dest="memory_dir", help="incident memory directory")
+    t.add_argument("--format", choices=("json", "markdown"), default=None)
+    t.add_argument("--quiet", action="store_true", help="print only the report")
+    group = t.add_mutually_exclusive_group()
+    group.add_argument("--replay", help="replay a recorded cassette (no model or network)")
+    group.add_argument("--record", help="record a live run to a cassette and verify it")
+    t.set_defaults(func=_cmd_triage)
+
+    r = sub.add_parser("remember", help="write an approved, grounded incident note")
+    r.add_argument("--report", required=True, help="IncidentReport JSON path, or - for stdin")
+    r.add_argument("--approved-by", dest="approved_by", required=True)
+    r.add_argument("--resolution", default=None, help="optional resolution summary")
+    r.add_argument("--memory-dir", dest="memory_dir", help="incident memory directory")
+    r.add_argument("--repo", help="repository used to revalidate causal_change")
+    r.set_defaults(func=_cmd_remember)
+
+    m = sub.add_parser("memory", help="list or search incident memory")
+    m.add_argument("query", nargs="*", help="optional search text")
+    m.add_argument("--memory-dir", dest="memory_dir", help="incident memory directory")
+    m.add_argument("--repo", help="repository used when verifying stored changes")
+    m.add_argument("--verify", action="store_true", help="revalidate stored causal changes")
+    m.set_defaults(func=_cmd_memory)
+
+    b = sub.add_parser("bench", help="run the deterministic benchmark / eval gate")
+    b.set_defaults(func=_cmd_bench)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(argv if argv is not None else sys.argv[1:])
+    verbs = {"triage", "remember", "memory", "bench", "-h", "--help"}
+    if not argv:
+        _parser().print_help()
+        return 2
+    if argv[0] not in verbs:
+        argv = ["triage", *argv]  # convenience: cairn "alert" == cairn triage "alert"
+    args = _parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

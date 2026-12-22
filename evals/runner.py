@@ -1,20 +1,18 @@
-"""Eval harness — the thing that makes this a system, not a demo.
+﻿"""Eval harness: real repository localization scored against planted changes.
 
-An eval is three parts:
-  1. a DATASET of cases, each with a scenario and the ground truth
-  2. a SCORER that turns a run into a number
-  3. a GATE that fails CI when the number drops
+An eval has three parts:
+  1. a DATASET of alerts whose cause is known (planted in a deterministic repo)
+  2. a SCORER that checks the report's prose, exact causal commit/path/symbol
+  3. a GATE that fails CI when any case regresses
 
-Because this harness has a pure, injectable `provider`, evals run against a
-recorded cassette — deterministic, free, and fast enough for every commit.
-When you change the prompt or a tool description, the cassette goes stale and
-the eval tells you exactly which scenarios regressed. THAT is the feedback loop
-that lets you iterate on prompts safely.
+The benchmark cassettes are deterministic scripted runs against the read-only
+git tools, not recordings of a live language model. They still record request
+hashes, so a prompt, tool-schema, telemetry or memory change that would alter
+the requests shows up as a stale cassette instead of silently passing.
 
-Scoring here is deliberately simple (keyword coverage over `root_cause`). In
-production you would enrich it: LLM-as-judge for nuance, plus hard assertions
-on evidence quality and step count. Start simple — a scorer you trust beats a
-clever one you don't.
+Grounding is enforced before scoring: a run only reaches status "ok" after
+`verify.py` proves every evidence quote came from a tool that actually ran.
+This runner then checks that the located change is the planted one.
 """
 
 from __future__ import annotations
@@ -31,11 +29,16 @@ for _p in (REPO / "src", REPO):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from triage_agent.config import Settings  # noqa: E402
-from triage_agent.loop import run  # noqa: E402
-from triage_agent.providers import MockProvider  # noqa: E402
+from fixtures.demo_repo.build import build_demo_repo  # noqa: E402
 
-FIXTURES = REPO / "victim" / "fixtures"
+from cairn.config import DEFAULT_TOOLS, Settings  # noqa: E402
+from cairn.loop import run  # noqa: E402
+from cairn.providers import MockProvider  # noqa: E402
+from cairn.types import Budget  # noqa: E402
+
+FIXTURES = REPO / "fixtures"
+TELEMETRY = FIXTURES / "telemetry"
+MEMORY = FIXTURES / "memory"
 
 
 @dataclass
@@ -44,8 +47,12 @@ class Case:
     fixture: str
     task: str
     cassette: str
-    # any of these keyword groups must appear in root_cause/summary (lowercased)
-    must_match: list[str]
+    # keywords that must appear in root_cause or summary (case-insensitive)
+    must_match: tuple[str, ...]
+    # key into the planted commit map returned by build_demo_repo
+    causal_key: str
+    causal_path: str
+    causal_symbol: str
     max_steps: int = 12
     max_cost_usd: float = 0.25
 
@@ -62,54 +69,43 @@ class Score:
     notes: list[str] = field(default_factory=list)
 
 
-# The golden dataset. One row per incident you have ground truth for.
+# The golden dataset: one alert per regression planted in the demo repository.
 DATASET: list[Case] = [
     Case(
         name="bad_deploy",
         fixture="bad_deploy.json",
         task="Alert: checkout error rate spiked to 35% at 14:05. Investigate.",
         cassette="bad_deploy.json",
-        must_match=["deploy", "payments"],
+        must_match=("retry", "payments"),
+        causal_key="bad_deploy",
+        causal_path="src/payments/client.py",
+        causal_symbol="should_retry",
     ),
     Case(
         name="slow_query",
         fixture="slow_query.json",
         task="Alert: p99 latency 2400ms at 11:55. Investigate.",
         cassette="slow_query.json",
-        must_match=["connection", "pool"],
+        must_match=("connection", "pool"),
+        causal_key="slow_query",
+        causal_path="src/orders/repository.py",
+        causal_symbol="pending_orders",
     ),
     Case(
         name="disk_full",
         fixture="disk_full.json",
         task="Alert: ingest halted with write failures at 02:16. Investigate.",
         cassette="disk_full.json",
-        must_match=["disk"],
+        must_match=("disk", "log"),
+        causal_key="disk_full",
+        causal_path="src/ingest/config.py",
+        causal_symbol="LOG_DIR",
     ),
 ]
 
 
-def score_case(case: Case, cassette_dir: Path) -> Score:
-    """Run one case in an isolated sandbox and score the output."""
-    with tempfile.TemporaryDirectory() as tmp:
-        # isolate: the agent sees ONLY this scenario's data
-        shutil.copy(FIXTURES / case.fixture, Path(tmp) / "state.json")
-        settings = Settings(
-            provider="mock",
-            model="mock-model",
-            victim_root=tmp,
-            max_steps=case.max_steps,
-        )
-        provider = MockProvider.from_cassette(cassette_dir / case.cassette)
-
-        from triage_agent.types import Budget
-
-        result = run(
-            case.task,
-            provider=provider,
-            settings=settings,
-            budget=Budget(max_steps=case.max_steps, max_cost_usd=case.max_cost_usd),
-        )
-
+def score_result(case: Case, result, shas: dict[str, str]) -> Score:
+    """Score one finished run against the planted cause."""
     sc = Score(case=case.name, status=result.status, passed=False)
     if result.budget:
         sc.steps = result.budget.steps_used
@@ -118,34 +114,81 @@ def score_case(case: Case, cassette_dir: Path) -> Score:
     if result.status != "ok" or result.report is None:
         if result.status == "cassette_stale":
             sc.notes.append(
-                f"STALE CASSETTE {case.cassette} — the harness no longer builds the "
-                f"recorded requests. Re-record it. ({result.reason})"
+                f"STALE CASSETTE {case.cassette} - the harness no longer builds the "
+                f"recorded requests. Regenerate with scripts/build_cassettes.py. "
+                f"({result.reason})"
             )
         else:
-            sc.notes.append(f"run did not produce a report ({result.status}: {result.reason})")
+            sc.notes.append(
+                f"run did not produce a grounded report ({result.status}: {result.reason})"
+            )
         return sc
 
-    haystack = f"{result.report.root_cause} {result.report.summary}".lower()
-    for kw in case.must_match:
-        (sc.matched if kw.lower() in haystack else sc.missing).append(kw)
+    report = result.report
+    haystack = f"{report.root_cause} {report.summary}".lower()
+    for keyword in case.must_match:
+        (sc.matched if keyword.lower() in haystack else sc.missing).append(keyword)
 
-    # guardrail assertion: every evidence item must cite a real tool
-    allowed_sources = {"query_logs", "list_deploys", "get_metric", "read_file"}
-    if not result.report.evidence:
+    if not report.evidence:
         sc.notes.append("no evidence cited")
+    elif not any(ev.source in {"search_code", "recent_changes", "show_change", "pickaxe", "blame"}
+                 for ev in report.evidence):
+        sc.notes.append("no code-tool evidence item cited")
+
+    expected_commit = shas[case.causal_key]
+    change = report.causal_change
+    if change is None:
+        sc.notes.append("no causal_change reported")
     else:
-        sources = {e.source for e in result.report.evidence}
-        fabricated = sources - allowed_sources
-        if fabricated:
-            sc.notes.append(f"fabricated evidence sources: {sorted(fabricated)}")
+        if not change.commit.lower().startswith(expected_commit[:7].lower()):
+            sc.notes.append(
+                f"causal commit {change.commit} != planted {expected_commit}"
+            )
+        if change.path != case.causal_path:
+            sc.notes.append(f"causal path {change.path!r} != {case.causal_path!r}")
+        if change.symbol != case.causal_symbol:
+            sc.notes.append(f"causal symbol {change.symbol!r} != {case.causal_symbol!r}")
 
     sc.passed = not sc.missing and not sc.notes
     return sc
 
 
-def run_all(cassette_dir: Path | None = None) -> list[Score]:
+def run_all(
+    cassette_dir: Path | None = None,
+    telemetry_dir: Path | None = None,
+    memory_dir: Path | None = None,
+) -> list[Score]:
     cassette_dir = cassette_dir or (Path(__file__).resolve().parent / "cassettes")
-    return [score_case(c, cassette_dir) for c in DATASET]
+    telemetry_dir = telemetry_dir or TELEMETRY
+    memory_dir = memory_dir or MEMORY
+
+    tmp = Path(tempfile.mkdtemp(prefix="cairn-eval-"))
+    try:
+        repo = tmp / "repo"
+        shas = build_demo_repo(repo)
+        scores: list[Score] = []
+        for case in DATASET:
+            settings = Settings(
+                provider="mock",
+                model="mock-model",
+                repo_root=str(repo),
+                fixture_path=str(telemetry_dir / case.fixture),
+                memory_dir=str(memory_dir),
+                allowed_tools=DEFAULT_TOOLS,
+                max_steps=case.max_steps,
+                max_cost_usd=case.max_cost_usd,
+            )
+            provider = MockProvider.from_cassette(cassette_dir / case.cassette)
+            result = run(
+                case.task,
+                provider=provider,
+                settings=settings,
+                budget=Budget(max_steps=case.max_steps, max_cost_usd=case.max_cost_usd),
+            )
+            scores.append(score_result(case, result, shas))
+        return scores
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main() -> int:
@@ -159,8 +202,8 @@ def main() -> int:
             f"{s.case:<12} {s.status:<18} {str(s.passed):<5} "
             f"{s.steps:<6} ${s.cost_usd:<7.4f} {','.join(s.missing) or '-'}"
         )
-        for n in s.notes:
-            print(f"    note: {n}")
+        for note in s.notes:
+            print(f"    note: {note}")
     print("-" * 72)
     print(f"PASSED {passed}/{total}  ({passed / total:.0%})")
     # The gate: below 100% is a regression.

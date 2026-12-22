@@ -2,7 +2,7 @@
 # (Git Bash / WSL / chocolatey make). They are thin wrappers over the same
 # commands documented in README.md.
 
-.PHONY: help install dev test lint fmt evals demo clean
+.PHONY: help install dev test lint fmt evals bench demo-repo demo clean
 
 help:  ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -10,10 +10,10 @@ help:  ## Show available targets
 install:  ## Install the package (runtime only)
 	pip install -e .
 
-dev:  ## Install with dev + anthropic extras
+dev:  ## Install with dev + optional anthropic extras
 	pip install -e ".[dev,anthropic]"
 
-test:  ## Run the full test suite
+test:  ## Run the full test suite and eval tests
 	pytest -q
 
 lint:  ## Check style and correctness
@@ -25,9 +25,16 @@ fmt:  ## Auto-fix lint issues
 evals:  ## Run the eval gate (accuracy must be 100%)
 	python evals/runner.py
 
-demo:  ## Run one investigation end-to-end with a trace
-	python -m triage_agent "Alert: checkout error rate spiked to 35% at 14:05."
+bench:  ## Run the benchmark through the installed CLI
+	cairn bench
 
-clean:  ## Remove caches and build artifacts
-	rm -rf .pytest_cache .ruff_cache build dist *.egg-info
+demo-repo:  ## Build the deterministic demo repository at .demo-repo
+	rm -rf .demo-repo
+	python -c "from pathlib import Path; from fixtures.demo_repo.build import build_demo_repo; build_demo_repo(Path('.demo-repo'))"
+
+demo: demo-repo  ## Replay the disk_full case offline in Markdown
+	cairn triage --replay evals/cassettes/disk_full.json --repo .demo-repo --fixture fixtures/telemetry/disk_full.json --memory-dir fixtures/memory --format markdown "Alert: ingest halted with write failures at 02:16. Investigate."
+
+clean:  ## Remove caches, demo repo and build artifacts
+	rm -rf .pytest_cache .ruff_cache .demo-repo build dist *.egg-info
 	find . -type d -name __pycache__ -exec rm -rf {} +
