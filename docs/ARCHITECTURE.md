@@ -9,7 +9,7 @@
   load Settings ──► build Policy + ToolRegistry + Trace
                            │
                            ▼
-      retrieve relevant incident notes (token overlap)
+      retrieve relevant incident notes (tokens + signature, recency decay)
                            │
                            ▼
   ┌──────────────────────────────────────────────────────────────┐
@@ -81,13 +81,14 @@ registry.dispatch_with_timeout
 
 ## Telemetry fixtures
 
-Telemetry (`logs`, `deploys`, `metrics`) is loaded from a JSON file passed by configuration. That file is intentionally kept **outside** the repository sandbox: the model reads it only through `query_logs`, `list_deploys` and `get_metric`, never through `read_file`. A missing or malformed fixture yields clear empty results instead of crashing.
+Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either a JSON fixture (`--fixture`) or the zero-dependency `files` connector (`--source-dir`), a directory of `logs.txt`/`*.log`, `deploys.json|jsonl` and `metrics.json` or `metrics/<name>.json|csv`. Telemetry is intentionally kept **outside** the repository sandbox: the model reads it only through `query_logs`, `list_deploys` and `get_metric`, never through `read_file`. A missing or malformed source yields clear empty results instead of crashing.
 
 ## Incident memory
 
-- Notes are Markdown with optional `---` frontmatter (`id`, `date`, `severity`, `approved_by`, causal commit/path/symbol).
-- Retrieval tokenizes the alert, note filename, frontmatter and body; ranks by weighted overlap; requires a minimum score so one generic word cannot inject unrelated history; and injects only the top matches.
-- Writes happen only through `cairn remember` / `memory.write_incident`, require a non-blank approver, require evidence, and use exclusive create (`open("x")`) for `INC-NNN.md` so an existing note is never overwritten.
+- Notes are Markdown with optional `---` frontmatter (`id`, `date`, `severity`, `approved_by`, `approved_at`, `report_sha256`, `signature`, causal commit/path/symbol). A derived `index.jsonl` mirrors signatures and metadata; Markdown stays canonical.
+- The signature is extracted deterministically at write time from the report: metric names, failure class, service, causal path and symbol.
+- Retrieval tokenizes the alert, note filename, non-signature frontmatter and body, adds signature overlap and mild date-based recency decay; requires a minimum score so one generic word cannot inject unrelated history; and injects only the top matches. `cairn memory --why` prints the score, matched terms and signature.
+- Writes happen only through `cairn remember` / `memory.write_incident`, require a non-blank approver, require evidence, record the approval timestamp and canonical report SHA-256, and use exclusive create (`open("x")`) for `INC-NNN.md` so an existing note is never overwritten. `cairn forget INC-NNN` removes a note and refreshes the index.
 - A blameless-language filter rejects explicit blame and identifying-person patterns; ordinary system phrases such as "caused by log rotation" pass.
 - Stored causal changes are revalidated against the git repository on write and by `cairn memory --verify`. Commit existence, file readability at that commit, and symbol presence are checked.
 

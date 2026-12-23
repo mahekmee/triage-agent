@@ -24,7 +24,7 @@ from typing import Any
 
 from cairn import codeintel
 from cairn.guardrails import PermissionDenied, Policy
-from cairn.telemetry import load_state
+from cairn.telemetry import TelemetrySource, build_source
 from cairn.types import ToolCall, ToolSpec
 
 # --------------------------------------------------------------------------- #
@@ -369,14 +369,24 @@ def truncate_result(text: str, max_chars: int) -> tuple[str, bool]:
 # --------------------------------------------------------------------------- #
 
 
-def build_registry(policy: Policy, fixture_path: str | Path | None = None) -> ToolRegistry:
-    """Wire implementations; `policy` enforces repo confinement at the point of use."""
+def build_registry(
+    policy: Policy,
+    fixture_path: str | Path | None = None,
+    source_dir: str | Path | None = None,
+    source: TelemetrySource | None = None,
+) -> ToolRegistry:
+    """Wire implementations; `policy` enforces repo confinement at the point of use.
+
+    Telemetry comes from an explicit `source`, or from `source_dir` (the
+    zero-dependency files connector), or else from the JSON fixture.
+    """
     reg = ToolRegistry(policy=policy)
+    telemetry = source if source is not None else build_source(fixture_path, source_dir)
 
     def query_logs(
         level: str | None = None, contains: str | None = None, limit: int = 50
     ) -> str:
-        lines = list(load_state(fixture_path).logs)
+        lines = list(telemetry.state().logs)
         if level:
             lines = [ln for ln in lines if f" {level.upper()} " in ln]
         if contains:
@@ -387,14 +397,14 @@ def build_registry(policy: Policy, fixture_path: str | Path | None = None) -> To
         return "\n".join(lines[-max(1, min(200, int(limit))) :][::-1])
 
     def list_deploys(limit: int = 10) -> str:
-        deploys = list(load_state(fixture_path).deploys)
+        deploys = list(telemetry.state().deploys)
         cap = max(1, min(50, int(limit)))
         return "\n".join(
             f"{d['ts']}  {d['version']}  {d.get('commit', '')}" for d in deploys[-cap:][::-1]
         ) or "no deploys recorded"
 
     def get_metric(name: str, samples: int = 20) -> str:
-        series = load_state(fixture_path).metrics.get(name)
+        series = telemetry.state().metrics.get(name)
         if not series:
             return f"unknown metric '{name}'"
         pts = series[-max(1, min(100, int(samples))) :]

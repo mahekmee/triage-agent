@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -11,15 +12,20 @@ from cairn.memory import (
     ApprovalRequiredError,
     BlamelessContentError,
     IncidentExistsError,
+    extract_signature,
+    forget_incident,
     format_context,
     format_incident_document,
     load_entries,
     next_incident_id,
     parse_note,
+    refresh_index,
+    report_sha256,
     retrieve,
     revalidate,
     write_incident,
 )
+from cairn.memory import MemoryError as CairnMemoryError
 from cairn.output import IncidentReport
 
 
@@ -198,6 +204,83 @@ def test_format_document_quotes_multiline_evidence_and_omits_missing_change() ->
     assert "causal_commit: -" in text
     assert "## Past Context" in text
     assert "incident-2026-11-03-disk_full.md" in text
+
+
+def test_write_incident_records_approval_hash_signature_and_index(tmp_path: Path) -> None:
+    path = write_incident(
+        make_report(),
+        approved_by="alice",
+        incidents_dir=tmp_path,
+        today=date(2026, 11, 4),
+    )
+    meta, _ = parse_note(path.read_text(encoding="utf-8"))
+    assert meta["approved_by"] == "alice"
+    assert meta["approved_at"] == "2026-11-04T00:00:00+00:00"
+    assert meta["report_sha256"] == report_sha256(make_report())
+    signature = meta["signature"].split()
+    assert "metric:disk_pct" in signature
+    assert "failure:disk_space" in signature
+    assert "service:ingest" in signature
+    assert "path:src/ingest/config.py" in signature
+    assert "symbol:LOG_DIR" in signature
+    assert extract_signature(make_report()) == signature
+
+    index_lines = (tmp_path / "index.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(index_lines) == 1
+    row = json.loads(index_lines[0])
+    assert row["name"] == "INC-001.md"
+    assert row["report_sha256"] == meta["report_sha256"]
+    assert "metric:disk_pct" in row["signature"]
+
+
+def test_retrieve_uses_signature_and_reports_matched_terms(tmp_path: Path) -> None:
+    path = write_incident(
+        make_report(), approved_by="alice", incidents_dir=tmp_path, today=date(2026, 11, 4)
+    )
+    entries = retrieve("disk volume write failures", tmp_path, today=date(2026, 11, 10))
+    assert [e.name for e in entries] == [path.name]
+    assert entries[0].matched
+    assert "disk" in entries[0].matched
+    assert "metric:disk_pct" in entries[0].signature
+    assert retrieve("checkout payments retry", tmp_path, today=date(2026, 11, 10)) == []
+
+
+def test_recency_decay_ranks_newer_note_first(tmp_path: Path) -> None:
+    older = write_incident(
+        make_report(), approved_by="alice", incidents_dir=tmp_path, today=date(2025, 11, 4)
+    )
+    newer = write_incident(
+        make_report(), approved_by="bob", incidents_dir=tmp_path, today=date(2026, 11, 4)
+    )
+    entries = retrieve("disk volume write failures", tmp_path, today=date(2026, 11, 4))
+    assert [e.name for e in entries] == [newer.name, older.name]
+    assert entries[0].score > entries[1].score
+
+
+def test_forget_incident_deletes_note_and_refreshes_index(tmp_path: Path) -> None:
+    path = write_incident(
+        make_report(), approved_by="alice", incidents_dir=tmp_path, today=date(2026, 11, 4)
+    )
+    assert (tmp_path / "index.jsonl").read_text(encoding="utf-8").strip()
+    assert forget_incident(tmp_path, "INC-001") == path
+    assert not path.exists()
+    assert (tmp_path / "index.jsonl").read_text(encoding="utf-8") == ""
+    with pytest.raises(CairnMemoryError, match="no such incident"):
+        forget_incident(tmp_path, "INC-001")
+    for bad in ("../INC-001", "notes", "INC-abc"):
+        with pytest.raises(CairnMemoryError, match="must look like"):
+            forget_incident(tmp_path, bad)
+
+
+def test_refresh_index_is_derived_from_markdown(tmp_path: Path) -> None:
+    (tmp_path / "INC-002.md").write_text(
+        "---\nid: INC-002\ndate: 2026-11-05\nseverity: SEV3\n"
+        "signature: metric:cpu_pct\n---\nbody\n",
+        encoding="utf-8",
+    )
+    index = refresh_index(tmp_path)
+    row = json.loads(index.read_text(encoding="utf-8").strip())
+    assert row["id"] == "INC-002" and row["signature"] == ["metric:cpu_pct"]
 
 
 def test_revalidate_stored_causal_change(repo_root: Path, repo_shas: dict[str, str]) -> None:

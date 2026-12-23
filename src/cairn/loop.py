@@ -134,6 +134,11 @@ def _fixture_path(settings: Settings) -> Path | None:
     return Path(raw).expanduser().resolve() if raw else None
 
 
+def _source_dir(settings: Settings) -> Path | None:
+    raw = (settings.source_dir or "").strip()
+    return Path(raw).expanduser().resolve() if raw else None
+
+
 def run(
     task: str,
     *,
@@ -152,7 +157,11 @@ def run(
         allow_run_cmd=settings.allow_run_cmd,
         sandbox_root=repo_root,
     )
-    registry = build_registry(policy, fixture_path=_fixture_path(settings))
+    registry = build_registry(
+        policy,
+        fixture_path=_fixture_path(settings),
+        source_dir=_source_dir(settings),
+    )
 
     trace = Trace(run_id=f"run_{uuid.uuid4().hex[:8]}")
     entries = retrieve(task, Path(settings.memory_dir).expanduser())

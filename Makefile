@@ -2,7 +2,7 @@
 # (Git Bash / WSL / chocolatey make). They are thin wrappers over the same
 # commands documented in README.md.
 
-.PHONY: help install dev test lint fmt evals bench demo-repo demo clean
+.PHONY: help install dev test lint fmt evals bench demo-repo demo verify verify-venv clean
 
 help:  ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -27,6 +27,12 @@ evals:  ## Run the eval gate (accuracy must be 100%)
 
 bench:  ## Run the benchmark through the installed CLI
 	cairn bench
+
+verify:  ## Run lint, tests and the eval gate offline
+	python scripts/verify.py
+
+verify-venv:  ## Run the same checks in a temporary isolated venv
+	python scripts/verify.py --venv
 
 demo-repo:  ## Build the deterministic demo repository at .demo-repo
 	rm -rf .demo-repo

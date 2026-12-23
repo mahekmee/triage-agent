@@ -79,6 +79,9 @@ class Settings:
     # confined here; telemetry fixtures live outside it.
     repo_root: str = field(default_factory=lambda: os.environ.get("CAIRN_REPO", "."))
     fixture_path: str = field(default_factory=lambda: os.environ.get("CAIRN_FIXTURE", ""))
+    # Optional plain-files telemetry directory (logs.txt/*.log, deploys.json,
+    # metrics.json). When set, the `files` connector replaces the JSON fixture.
+    source_dir: str = field(default_factory=lambda: os.environ.get("CAIRN_SOURCE_DIR", ""))
     memory_dir: str = field(
         default_factory=lambda: os.environ.get("CAIRN_MEMORY_DIR", "incidents")
     )

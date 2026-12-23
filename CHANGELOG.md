@@ -6,6 +6,16 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **`files` telemetry connector** (`--source-dir` / `CAIRN_SOURCE_DIR`) — zero-dependency directory source for `logs.txt`/`*.log`, `deploys.json|jsonl` and `metrics.json` or `metrics/<name>.json|csv`, behind the same `TelemetrySource` protocol as the JSON fixture. Tool names and schemas are unchanged.
+- **Memory signatures and explainable retrieval** — `cairn remember` extracts a deterministic signature (metrics, failure class, service, path, symbol) into frontmatter, writes a derived `index.jsonl`, applies mild recency decay, and `cairn memory --why` prints score, matched terms and signature.
+- **Approval record** — remembered notes now include `approved_at` (UTC timestamp) and `report_sha256` (canonical hash of the approved report) alongside `approved_by`.
+- **`cairn forget <id>`** — removes a wrong incident note safely (validated `INC-NNN` id, no path traversal) and refreshes `index.jsonl`.
+- **Benchmark scorecard** — eval output now reports per-case tokens, cost and wall time, plus totals, step p50/p95 and a memory-precision dimension (expected citation vs distractor must be `null`).
+- **Reproducible checks** — `scripts/verify.py` (`make verify`, `make verify-venv`), CI matrix on Python 3.11/3.12, and offline tests that block socket connections while running the eval gate and replay path.
+- **Distribution docs** — root `llms.txt`, `SKILL.md` for coding agents, and `examples/github-actions/incident-triage.yml` showing triage on `incident`-labelled issues with a grounded comment.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

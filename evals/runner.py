@@ -55,6 +55,7 @@ class Case:
     causal_symbol: str
     max_steps: int = 12
     max_cost_usd: float = 0.25
+    expect_memory_cited: bool = False
 
 
 @dataclass
@@ -66,6 +67,10 @@ class Score:
     missing: list[str] = field(default_factory=list)
     steps: int = 0
     cost_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    wall_ms: float = 0.0
+    memory_ok: bool = True
     notes: list[str] = field(default_factory=list)
 
 
@@ -100,6 +105,7 @@ DATASET: list[Case] = [
         causal_key="disk_full",
         causal_path="src/ingest/config.py",
         causal_symbol="LOG_DIR",
+        expect_memory_cited=True,
     ),
 ]
 
@@ -110,6 +116,11 @@ def score_result(case: Case, result, shas: dict[str, str]) -> Score:
     if result.budget:
         sc.steps = result.budget.steps_used
         sc.cost_usd = round(result.budget.cost_usd, 6)
+    if result.trace:
+        summary = result.trace.summary()
+        sc.input_tokens = int(summary.get("input_tokens", 0))
+        sc.output_tokens = int(summary.get("output_tokens", 0))
+        sc.wall_ms = float(summary.get("wall_ms", 0.0))
 
     if result.status != "ok" or result.report is None:
         if result.status == "cassette_stale":
@@ -134,6 +145,14 @@ def score_result(case: Case, result, shas: dict[str, str]) -> Score:
     elif not any(ev.source in {"search_code", "recent_changes", "show_change", "pickaxe", "blame"}
                  for ev in report.evidence):
         sc.notes.append("no code-tool evidence item cited")
+
+    memory_cited = bool(report.past_context)
+    if case.expect_memory_cited and not memory_cited:
+        sc.memory_ok = False
+        sc.notes.append("expected a past_context citation but the report cited none")
+    elif not case.expect_memory_cited and memory_cited:
+        sc.memory_ok = False
+        sc.notes.append(f"unexpected past_context citation: {report.past_context!r}")
 
     expected_commit = shas[case.causal_key]
     change = report.causal_change
@@ -191,20 +210,60 @@ def run_all(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return float(ordered[0])
+    rank = (len(ordered) - 1) * pct
+    lo = int(rank)
+    hi = min(lo + 1, len(ordered) - 1)
+    frac = rank - lo
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * frac
+
+
+def scorecard_totals(scores: list[Score]) -> dict[str, float]:
+    steps = [float(s.steps) for s in scores]
+    return {
+        "cases": len(scores),
+        "passed": sum(1 for s in scores if s.passed),
+        "steps_p50": round(_percentile(steps, 0.50), 2),
+        "steps_p95": round(_percentile(steps, 0.95), 2),
+        "input_tokens": sum(s.input_tokens for s in scores),
+        "output_tokens": sum(s.output_tokens for s in scores),
+        "cost_usd": round(sum(s.cost_usd for s in scores), 6),
+        "wall_ms": round(sum(s.wall_ms for s in scores), 1),
+        "memory_ok": sum(s.memory_ok for s in scores),
+    }
+
+
 def main() -> int:
     scores = run_all()
-    total = len(scores)
-    passed = sum(s.passed for s in scores)
-    print(f"{'case':<12} {'status':<18} {'pass':<5} steps  cost     missing")
-    print("-" * 72)
+    totals = scorecard_totals(scores)
+    total = int(totals["cases"])
+    passed = int(totals["passed"])
+    header = (
+        f"{'case':<12} {'status':<18} {'pass':<5} {'steps':<5} "
+        f"{'tok in/out':<11} {'cost':<8} {'wall_ms':<8} missing"
+    )
+    print(header)
+    print("-" * 88)
     for s in scores:
         print(
             f"{s.case:<12} {s.status:<18} {str(s.passed):<5} "
-            f"{s.steps:<6} ${s.cost_usd:<7.4f} {','.join(s.missing) or '-'}"
+            f"{s.steps:<5} {f'{s.input_tokens}/{s.output_tokens}':<11} "
+            f"${s.cost_usd:<7.4f} {s.wall_ms:<8.1f} {','.join(s.missing) or '-'}"
         )
         for note in s.notes:
             print(f"    note: {note}")
-    print("-" * 72)
+    print("-" * 88)
+    print(
+        f"steps p50={totals['steps_p50']:g} p95={totals['steps_p95']:g}  "
+        f"tokens={int(totals['input_tokens'])}/{int(totals['output_tokens'])}  "
+        f"cost=${totals['cost_usd']:.4f}  wall_ms={totals['wall_ms']:.1f}  "
+        f"memory={int(totals['memory_ok'])}/{total}"
+    )
     print(f"PASSED {passed}/{total}  ({passed / total:.0%})")
     # The gate: below 100% is a regression.
     return 0 if passed == total else 1
