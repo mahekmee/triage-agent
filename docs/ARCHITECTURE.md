@@ -1,97 +1,131 @@
 # Architecture
 
-## The shape of a run
+## Shape of a run
 
-```
-        task (alert text)
-              │
-              ▼
-   ┌──────────────────────┐
-   │  bootstrap           │  Settings -> Policy -> ToolRegistry -> Trace
-   └──────────┬───────────┘
-              ▼
-   ┌──────────────────────┐
-   │  budget check        │  steps / tokens / dollars  ──exhausted──▶ bail_out(reason)
-   └──────────┬───────────┘
-              ▼
-   ┌──────────────────────┐
-   │  context management  │  compact_if_needed()      ──evicted──▶ in-band notice
-   └──────────┬───────────┘
-              ▼
-   ┌──────────────────────┐
-   │  model call          │  call_with_retry(backoff) ──fails────▶ provider_error
-   └──────────┬───────────┘
-              ▼
-        stop_reason?
-        ├── tool_use ──▶ execute tools (timeout, policy, truncate)
-        │                 └── append observations ──▶ loop again
-        └── end_turn ──▶ validate structured output
-                          ├── valid   ──▶ AgentResult(status="ok", report=...)
-                          └── invalid ──▶ retry with error feedback (≤2) ──▶ invalid_output
+```text
+                    task (alert text)
+                           │
+                           ▼
+  load Settings ──► build Policy + ToolRegistry + Trace
+                           │
+                           ▼
+      retrieve relevant incident notes (token overlap)
+                           │
+                           ▼
+  ┌──────────────────────────────────────────────────────────────┐
+  │ loop                                                        │
+  │   budget exhausted? ──yes──► budget_exhausted               │
+  │   compact context if over budget (in-band notice)           │
+  │   provider.complete(messages, visible tool specs)           │
+  │      └─ CassetteMismatch ──► cassette_stale                 │
+  │      └─ ProviderError (after retries) ──► provider_error    │
+  │   tool_use ──► dispatch each call with timeout              │
+  │      failures become ERROR/DENIED observations; loop again  │
+  │   end_turn ──► parse IncidentReport schema                  │
+  │      schema error ──► retry with validation feedback        │
+  │      schema ok ──► verify_report against actual tool output │
+  │         grounding error ──► retry with errors (max 2)       │
+  │         ok ──► AgentResult(status="ok", report=...)         │
+  └──────────────────────────────────────────────────────────────┘
 ```
 
-Every terminal path returns an `AgentResult` with a `status`. Nothing the model
-does can raise out of `run()` except a bug in the harness itself.
+Every terminal path returns an `AgentResult` with a status; model, tool or provider failures do not raise out of `run()`.
+
+The loop is bounded on steps, tokens and dollars (`Budget`). Provider retries use exponential backoff with jitter and do not consume a step. Context compaction preserves the head and recent tail and inserts a notice telling the model that earlier tool output was summarized, so it does not silently repeat work.
+
+## Grounding, in two stages
+
+1. **Schema validation** (`output.py`): extracts a JSON object from prose or fences and validates it as `IncidentReport`.
+2. **Transcript verification** (`verify.py`): checks every report claim against what tools actually returned in this run:
+   - each `evidence[].source` was called successfully;
+   - each `evidence[].quote` is a verbatim substring of that source's recorded output;
+   - `causal_change.commit` is a 7–40 character hex SHA, is backed by at least one code-tool evidence item, and appears with its path (and symbol, when given) in code-tool output from this run;
+   - commit SHAs cited in `root_cause` agree with `causal_change.commit`, if one is set;
+   - `past_context` names an incident note that was supplied for this run.
+
+Failures become a feedback message and trigger at most two output retries. Exhausted schema retries end in `invalid_output`; exhausted grounding retries end in `ungrounded`. Neither returns an unverified report.
 
 ## Why the seams are where they are
 
 | Seam | Type | Why it matters |
 |---|---|---|
-| `Provider` | protocol | Swap vendors without touching the loop. Enables the mock provider, which is what makes evals deterministic. |
-| `ToolSpec` | dataclass | The schema the model sees. Changing it changes model behaviour — treat it as code. |
-| `Policy` | dataclass | The only thing that authorises an action. It never reads model output, so the model cannot argue its way past it. |
-| `IncidentReport` | pydantic model | The contract with downstream systems. Validated, not parsed. |
-| `Trace` | append-only events | The only reason you can debug a run after the fact. |
+| `Provider` | protocol | Swaps vendors without touching the loop; also enables deterministic scripted replay in tests and evals |
+| `ToolSpec` | dataclass | The JSON schema and description the model sees; schema changes are prompt changes and are covered by cassette request hashes |
+| `Policy` | dataclass | The only authority for tool allowlist, sandbox roots and command execution; it never reads model output |
+| `IncidentReport` | pydantic model | The downstream contract; validated, not parsed loosely |
+| `Trace` | append-only events | Records steps, token usage, latency, tool calls and cost for after-the-fact debugging |
+| `memory` | Markdown files | Human-readable, diffable incident memory with explicit approval and revalidation |
 
-## Data flow for one tool call
+## Tool dispatch and guardrails
 
-```
-model returns ToolCall(name, arguments)
+```text
+model requests ToolCall(name, arguments)
         │
         ▼
-  registry.dispatch_with_timeout
-        │
-        ├─ unknown tool?          -> ERROR string back to model  (ok=False)
-        ├─ policy.check_tool?     -> DENIED string back to model (ok=False)
-        ├─ handler missing?       -> ERROR                       (ok=False)
-        ├─ TypeError (bad args)?  -> ERROR                       (ok=False)
-        ├─ PermissionDenied?      -> DENIED                      (ok=False)
-        ├─ other exception?       -> ERROR                       (ok=False)
-        ├─ exceeded timeout?      -> ERROR                       (ok=False)
-        └─ success               -> stringify -> truncate(head+tail) -> (ok=True)
+registry.dispatch_with_timeout
+  ├─ unknown tool?             -> ERROR observation (ok=False)
+  ├─ policy denies tool?       -> DENIED observation (ok=False)
+  ├─ handler missing?          -> ERROR observation (ok=False)
+  ├─ bad arguments (TypeError)?-> ERROR observation (ok=False)
+  ├─ PermissionDenied?         -> DENIED observation (ok=False)
+  ├─ other exception?          -> ERROR observation (ok=False)
+  ├─ timeout?                  -> ERROR observation (ok=False)
+  └─ success                   -> stringify -> head+tail truncate -> (ok=True)
 ```
 
-**Nothing here raises.** Every failure becomes an observation the model can read
-and react to. That single property is what makes the agent robust to its own
-mistakes.
+- Tools are deny-by-default: only `Policy.allowed_tools` are advertised and dispatchable.
+- `read_file` resolves paths with `Path.resolve()` and verifies containment in the configured repository root, blocking `..` and symlink escapes.
+- `run_cmd` is disabled by default, requires `CAIRN_ALLOW_RUN_CMD=1`, uses an argv allowlist, runs without a shell and is not advertised when disabled.
+- Code tools (`src/cairn/codeintel.py`) call git with an argv list, `GIT_LITERAL_PATHSPECS=1`, `GIT_TERMINAL_PROMPT=0`, a wall-clock timeout and bounded output. They reject absolute/`..` paths, validate commit SHAs, and omit author identity.
+- Tool failures are returned to the model as observations, never raised into the loop.
+
+## Telemetry fixtures
+
+Telemetry (`logs`, `deploys`, `metrics`) is loaded from a JSON file passed by configuration. That file is intentionally kept **outside** the repository sandbox: the model reads it only through `query_logs`, `list_deploys` and `get_metric`, never through `read_file`. A missing or malformed fixture yields clear empty results instead of crashing.
+
+## Incident memory
+
+- Notes are Markdown with optional `---` frontmatter (`id`, `date`, `severity`, `approved_by`, causal commit/path/symbol).
+- Retrieval tokenizes the alert, note filename, frontmatter and body; ranks by weighted overlap; requires a minimum score so one generic word cannot inject unrelated history; and injects only the top matches.
+- Writes happen only through `cairn remember` / `memory.write_incident`, require a non-blank approver, require evidence, and use exclusive create (`open("x")`) for `INC-NNN.md` so an existing note is never overwritten.
+- A blameless-language filter rejects explicit blame and identifying-person patterns; ordinary system phrases such as "caused by log rotation" pass.
+- Stored causal changes are revalidated against the git repository on write and by `cairn memory --verify`. Commit existence, file readability at that commit, and symbol presence are checked.
+
+## Record / replay
+
+`RecordingProvider` wraps a live provider and records only successful responses. Each response is bound to a SHA-256 request hash covering messages (including tool outputs) and tool specs. `MockProvider.from_cassette(..., verify=True)` recomputes the hash at replay time and raises `CassetteMismatch`, which the loop maps to `cassette_stale` rather than retrying as a transient error. This catches stale prompt, memory, schema or telemetry state.
+
+`--record` requires a live provider and immediately replays the saved cassette to verify the same status and step count. `--replay` uses the cassette offline. The committed eval cassettes are clearly marked scripted benchmarks; they are generated against the real demo-repo tools, not recorded from a live model.
+
+## Demo repository and evals
+
+`fixtures/demo_repo/build.py` creates a deterministic multi-file git repository with fixed content, author/committer dates and LF bytes; it returns the SHAs of three planted regressions (`bad_deploy`, `slow_query`, `disk_full`). Telemetry fixtures in `fixtures/telemetry/` correspond to those regressions, and `fixtures/memory/` holds the isolated incident note used during evals.
+
+`evals/runner.py` builds the repository once per run, executes each cassette in isolation, and scores required keywords, exact planted commit/path/symbol, and code-tool evidence. Any failure or stale cassette fails the gate.
 
 ## Invariants worth preserving
 
-1. `run()` returns; it does not raise for model/tool/provider problems.
+1. `run()` returns; it does not raise for model, tool or provider problems.
 2. A tool call cannot exceed its timeout.
-3. Total spend is bounded by `Budget.max_cost_usd` regardless of step count.
+3. Total spend is bounded by `Budget.max_cost_usd`; steps and tokens are bounded separately.
 4. A retried provider call does not consume a step.
-5. Model output that is acted upon is schema-validated.
-6. The model is told when context was evicted.
-7. Deny-by-default: absence from `allowed_tools` means the tool cannot run.
+5. Model output that is acted upon is schema-validated and grounding-verified.
+6. The model is told when context was compacted.
+7. Deny-by-default: absence from `allowed_tools` means a tool cannot run.
+8. No claim without a quote, no memory without a grounded report, no causal claim without a change.
 
-Each invariant has a test in `tests/`. If you change one, change its test too —
-and explain why in the commit body.
+Each invariant has tests under `tests/`. If you change one, change its test and explain why in the commit body.
 
 ## Extending
 
-- **New tool** → `tools.py` (`ToolSpec` + handler + register) → add to
-  `TRIAGE_ALLOWED_TOOLS` → test.
-- **New provider** → `providers.py` (implement `complete`) → wire in
-  `build_provider`.
-- **New incident** → `victim/faults.py` + fixture + cassette + `DATASET` row.
-- **New terminal status** → `loop.py` (add to `Status`) → handle in `cli.py`.
+- **New tool**: add a `ToolSpec` and handler in `tools.py`, include it in `ALL_SPECS`, add it to `DEFAULT_TOOLS` if safe, and test success and failure paths.
+- **New provider**: implement `complete()` in `providers.py`, keep vendor imports lazy, and wire it into `build_provider`.
+- **New incident scenario**: plant a commit in `fixtures/demo_repo/build.py`, add telemetry in `fixtures/telemetry/`, regenerate cassettes with `scripts/build_cassettes.py`, and add a case to `DATASET` in `evals/runner.py`.
+- **New terminal status**: add it to `Status` in `loop.py`, handle it in `cli.py`, and add a test.
 
 ## Deliberate non-goals
 
-- **No remediation.** The agent suggests; it never acts. Keeps the blast radius
-  at zero and keeps prompt injection from being a critical bug (see `SECURITY.md`).
-- **No framework.** No LangChain/LlamaIndex. The point is to see the whole
-  harness, ~1k lines you can read in one sitting.
-- **No streaming.** Adds surface area without teaching a new production lesson.
-- **No database.** State is files on disk so a run is inspectable and replayable.
+- **No remediation.** The agent suggests an action; a human decides.
+- **No agent framework.** The whole harness is readable in one sitting.
+- **No database or vector store.** State is files on disk.
+- **No streaming.** It adds surface area without changing the core safety and grounding lessons.

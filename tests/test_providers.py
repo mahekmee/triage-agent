@@ -1,22 +1,19 @@
-"""OpenAI-compatible provider tests.
-
-The wire-format conversions are pure functions, so they get real assertions.
-The network path gets one test that proves failures surface as `ProviderError`
-(and therefore are retryable) rather than escaping as raw urllib exceptions.
-"""
+﻿"""Provider adapter tests: wire conversions and normalized failures."""
 
 from __future__ import annotations
 
 import pytest
 
-from triage_agent.providers import (
+from cairn.providers import (
     OpenAICompatibleProvider,
     ProviderError,
+    _from_anthropic_response,
     _from_openai_response,
+    _to_anthropic_messages,
     _to_openai_messages,
     _to_openai_tools,
 )
-from triage_agent.types import Message, ToolCall, ToolSpec
+from cairn.types import Message, ToolCall, ToolSpec
 
 
 def test_tool_arguments_are_serialized_as_json_string() -> None:
@@ -33,9 +30,7 @@ def test_tool_result_becomes_role_tool() -> None:
 
 
 def test_system_and_user_pass_through() -> None:
-    wire = _to_openai_messages(
-        [Message(role="system", content="sys"), Message.user("hi")]
-    )
+    wire = _to_openai_messages([Message(role="system", content="sys"), Message.user("hi")])
     assert wire == [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "hi"},
@@ -116,6 +111,55 @@ def test_invalid_json_arguments_do_not_raise() -> None:
     }
     resp = _from_openai_response(data)
     assert resp.message.tool_calls[0].arguments == {"__invalid_json": "{oops"}
+
+
+def test_anthropic_wire_format_groups_system_and_tool_results() -> None:
+    system, wire = _to_anthropic_messages(
+        [
+            Message(role="system", content="sys rules"),
+            Message.user("investigate"),
+            Message.assistant("thinking", [ToolCall("c1", "query_logs", {"level": "ERROR"})]),
+            Message.tool_result("c1", "ERROR boom"),
+        ]
+    )
+    assert system == "sys rules"
+    assert wire[0] == {"role": "user", "content": "investigate"}
+    assert wire[1]["role"] == "assistant"
+    assert wire[1]["content"][0] == {"type": "text", "text": "thinking"}
+    assert wire[1]["content"][1] == {
+        "type": "tool_use",
+        "id": "c1",
+        "name": "query_logs",
+        "input": {"level": "ERROR"},
+    }
+    assert wire[2]["role"] == "user"
+    assert wire[2]["content"][0]["type"] == "tool_result"
+    assert wire[2]["content"][0]["tool_use_id"] == "c1"
+
+
+def test_anthropic_response_normalization() -> None:
+    class Block:
+        def __init__(self, **kwargs) -> None:
+            self.__dict__.update(kwargs)
+
+    class Usage:
+        input_tokens = 12
+        output_tokens = 4
+        cache_read_input_tokens = 2
+
+    class Response:
+        content = [
+            Block(type="text", text="checking"),
+            Block(type="tool_use", id="c1", name="get_metric", input={"name": "cpu_pct"}),
+        ]
+        stop_reason = "tool_use"
+        usage = Usage()
+
+    resp = _from_anthropic_response(Response())
+    assert resp.stop_reason == "tool_use"
+    assert resp.message.content == "checking"
+    assert resp.message.tool_calls[0].name == "get_metric"
+    assert resp.usage.cache_read_tokens == 2
 
 
 def test_connection_failure_is_a_provider_error() -> None:

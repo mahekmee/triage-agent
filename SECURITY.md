@@ -3,43 +3,49 @@
 ## Reporting a vulnerability
 
 Open a private security advisory via GitHub
-(**Security → Advisories → Report a vulnerability**) rather than a public issue.
+(**Security → Advisories → Report a vulnerability**) at
+[github.com/mahekmee/triage-agent](https://github.com/mahekmee/triage-agent/security/advisories/new)
+rather than a public issue.
 
-Please include: affected version, a minimal reproduction, and impact. We aim to
-acknowledge within 72 hours.
+Please include the affected version, a minimal reproduction and impact. We aim to acknowledge within 72 hours.
 
-## Scope note for users of this project
+## Scope and threat model
 
-This project is an **agent harness**, and its whole point is that the model is
-untrusted. Two things deserve your attention before you point it at anything
-real:
+Cairn treats model output as untrusted. The harness is designed to investigate and report, not to act on a production host.
 
-### 1. The sandbox is by design, not by accident
+### 1. Sandbox and tool permissions
 
-- `read_file` is confined to a single root directory and resolves `..` and
-  symlinks before checking containment (`guardrails.py::Policy::resolve_path`).
-  Do **not** replace `Path.resolve()` with a string `startswith()` check — see
-  `tests/test_guardrails.py::test_symlink_style_prefix_is_not_enough`.
-- `run_cmd` is **disabled by default**, requires an explicit
-  `TRIAGE_ALLOW_RUN_CMD=1`, uses an argv allowlist, and never invokes a shell.
-  Enabling it against a host you care about is your risk decision.
-- Tools are **deny-by-default**: a tool not in `TRIAGE_ALLOWED_TOOLS` cannot run,
-  and the policy check never reads model output.
+- `read_file` is confined to the configured repository root and resolves `..` and symlinks before checking containment (`src/cairn/guardrails.py::Policy::resolve_path`). See `tests/test_guardrails.py::test_symlink_style_prefix_is_not_enough`.
+- Tools are deny-by-default: a tool absent from `CAIRN_ALLOWED_TOOLS` is neither advertised nor dispatchable, and policy checks never read model output.
+- `run_cmd` is disabled by default. Enabling it requires `CAIRN_ALLOW_RUN_CMD=1`, uses an argv allowlist and never invokes a shell. Treat enabling it as your own risk decision.
+- Telemetry fixtures are loaded by the telemetry tools only. They are intentionally kept outside the repository sandbox so `read_file` cannot read an incident's answer key.
 
-### 2. Prompt injection is in scope
+### 2. Code intelligence
 
-Tool results (logs, files, metrics) are attacker-controllable in a real
-incident. A malicious log line can contain instructions. The harness mitigates
-this structurally — tool output is truncated, never `eval`'d, and only ever
-reaches the model as data — but you should assume a determined injection can
-still influence the report.
+Git helpers in `src/cairn/codeintel.py` are read-only: search, log, show, pickaxe, blame, `commit_exists` and `read_at_commit`. They invoke git with argv lists (no shell), literal pathspecs, a timeout, bounded output, validated commit SHAs and relative-path checks. Author names and emails are not returned.
 
-**Therefore: this agent produces a `suggested_fix`, not an action.** Nothing in
-this project executes remediation. If you wire the report into something that
-does, put a human approval step in front of it.
+### 3. Prompt injection
 
-### 3. Secrets
+Logs, diffs, metrics and repository files are attacker-controllable in a real incident. A malicious log line can contain instructions for the model. Cairn limits impact structurally:
 
-- API keys are read from the environment only. Never commit `.env`.
-- Traces can contain tool output. Treat `trace.dump()` output as potentially
-  sensitive and redact before sharing.
+- tool output is data, truncated and never eval'd or executed;
+- the report must quote verbatim tool output and is grounding-verified;
+- the agent has no remediation action — it only proposes a `suggested_fix`.
+
+These controls reduce false claims and blast radius, but they do not make prompt injection impossible. A determined injection can still influence a model's explanation or suggested fix, so keep a human review step in front of any action.
+
+### 4. Incident memory writes
+
+`cairn remember` requires an explicit non-blank `--approved-by`, refuses reports without evidence, revalidates causal changes against the repository, creates new `INC-NNN.md` files exclusively (never overwriting), and rejects explicit blame or identifying-person language. The language filter is a guardrail, not a semantic proof of blamelessness; review notes before committing them to shared memory. `cairn memory --verify` marks notes whose stored commits, paths or symbols no longer match the repository as stale.
+
+### 5. Secrets and data handling
+
+- API keys are read from environment variables only. Do not commit `.env`.
+- `.env` files are not auto-loaded; export settings in your shell or service environment.
+- A live run sends the alert, retrieved memory, tool schemas and tool results to the configured model provider. Use a local OpenAI-compatible endpoint if data must stay on your network.
+- Traces, raw model output and recorded cassettes can contain telemetry or repository content. Treat them as potentially sensitive and redact before sharing.
+- Scripted benchmark cassettes contain only synthetic demo-repo data.
+
+## Supported versions
+
+Security fixes target the latest `0.2.x` release.

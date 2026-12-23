@@ -1,1 +1,0 @@
-"""Victim service package."""
