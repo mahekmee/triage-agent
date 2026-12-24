@@ -33,6 +33,15 @@ from cairn.types import Budget
 
 LIVE_PROVIDERS = {"anthropic", "openai-compatible", "openai_compatible", "openai", "ollama",
                   "omniroute", "lmstudio", "vllm"}
+MAX_ALERT_CHARS = 8000
+MAX_REPORT_BYTES = 1024 * 1024
+
+
+def _read_bounded_stdin(limit: int) -> str:
+    raw = sys.stdin.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"stdin is larger than {limit} characters")
+    return raw
 
 
 def _configure_stdout_for_markdown() -> None:
@@ -81,6 +90,8 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     task = " ".join(args.alert).strip()
     if not task:
         return _fail("triage needs an alert string")
+    if len(task) > MAX_ALERT_CHARS:
+        return _fail(f"alert is too long (max {MAX_ALERT_CHARS} characters)")
     settings = _apply_overrides(load_settings(), args)
     output_format = (args.format or ("markdown" if args.quiet else "json")).lower()
 
@@ -173,9 +184,20 @@ def _cmd_triage(args: argparse.Namespace) -> int:
 def _cmd_remember(args: argparse.Namespace) -> int:
     settings = _apply_overrides(load_settings(), args)
     try:
-        raw = sys.stdin.read() if args.report == "-" else Path(args.report).read_text("utf-8")
-    except OSError as exc:
+        if args.report == "-":
+            raw = _read_bounded_stdin(MAX_REPORT_BYTES)
+        else:
+            report_path = Path(args.report)
+            if report_path.stat().st_size > MAX_REPORT_BYTES:
+                return _fail(f"report file is larger than {MAX_REPORT_BYTES} bytes")
+            with report_path.open("rb") as handle:
+                raw = handle.read(MAX_REPORT_BYTES + 1).decode("utf-8")
+            if len(raw.encode("utf-8")) > MAX_REPORT_BYTES:
+                return _fail(f"report is larger than {MAX_REPORT_BYTES} bytes")
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         return _fail(f"cannot read report: {exc}")
+    if len(raw.encode("utf-8")) > MAX_REPORT_BYTES:
+        return _fail(f"report is larger than {MAX_REPORT_BYTES} bytes")
     try:
         report = IncidentReport.model_validate_json(raw)
     except ValueError as exc:

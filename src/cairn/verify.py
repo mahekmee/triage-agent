@@ -22,11 +22,52 @@ from cairn.output import IncidentReport
 CODE_TOOLS = frozenset({"search_code", "recent_changes", "show_change", "pickaxe", "blame"})
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _ROOT_COMMIT_RE = re.compile(r"\b(?:commit|sha)\s+`?([0-9a-fA-F]{7,40})`?", re.IGNORECASE)
+_FULL_SHA_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])")
+_ALNUM_RE = re.compile(r"[0-9A-Za-z]")
+_LINE_REF_RE = re.compile(r":\d+$")
 
 
 def _preview(text: str, limit: int = 70) -> str:
     one_line = " ".join(text.split())
     return one_line if len(one_line) <= limit else one_line[:limit] + "..."
+
+
+def _ref_grounded(ref: str, outputs: list[str]) -> bool:
+    """A cited path:line or commit ref must appear in that tool's real output."""
+    candidate = ref.strip()
+    if not candidate:
+        return True
+    path_part = _LINE_REF_RE.sub("", candidate)
+    for out in outputs:
+        if candidate in out:
+            return True
+        if path_part and path_part != candidate and path_part in out:
+            return True
+    return False
+
+
+def _commit_grounded(commit: str, text: str) -> bool:
+    """Match a commit prefix at the start of a hex token (never mid-SHA)."""
+    prefix = commit.strip().lower()[:7]
+    return bool(
+        re.search(r"(?<![0-9a-f])" + re.escape(prefix), text.lower())
+    )
+
+
+def _has_symbol(symbol: str, text: str) -> bool:
+    return bool(
+        re.search(
+            r"(?<![A-Za-z0-9_])" + re.escape(symbol) + r"(?![A-Za-z0-9_])", text
+        )
+    )
+
+
+def _root_cause_names_commit(sha: str, change) -> bool:
+    if change is None:
+        return False
+    cited = sha.strip().lower()
+    named = change.commit.strip().lower()
+    return named.startswith(cited) or cited.startswith(named)
 
 
 def verify_report(
@@ -47,13 +88,22 @@ def verify_report(
             )
             continue
         quote = ev.quote.strip()
-        if len(quote) < 4:
-            errors.append(f"evidence[{index}].quote is too short to verify")
-        elif not any(quote in out for out in outputs):
+        if len(quote) < 4 or not _ALNUM_RE.search(quote):
+            errors.append(
+                f"evidence[{index}].quote is too short or has no verifiable content"
+            )
+            continue
+        if not any(quote in out for out in outputs):
             errors.append(
                 f"evidence[{index}].quote is not a verbatim substring of any "
                 f"{ev.source} result: {_preview(ev.quote)!r}. Copy an exact snippet "
                 "from the tool output in the conversation."
+            )
+            continue
+        if ev.ref and not _ref_grounded(ev.ref, outputs):
+            errors.append(
+                f"evidence[{index}].ref {ev.ref!r} does not appear in any "
+                f"{ev.source} result"
             )
 
     code_outputs = [
@@ -84,7 +134,7 @@ def verify_report(
             matching = [
                 (name, text)
                 for name, text in code_outputs
-                if needle in text.lower()
+                if _commit_grounded(commit, text)
                 and (not change.path or change.path in text)
             ]
             if not matching:
@@ -95,14 +145,22 @@ def verify_report(
                     f"causal_change: no code tool result contains {detail}. "
                     "Use a commit and path actually printed by the code tools."
                 )
-            elif change.symbol and not any(change.symbol in text for _, text in matching):
+            elif change.symbol and not any(
+                _has_symbol(change.symbol, text) for _, text in matching
+            ):
                 errors.append(
                     f"causal_change.symbol {change.symbol!r} does not appear in the "
                     "code tool output for that commit; omit it or quote a real symbol"
                 )
 
-    for sha in _ROOT_COMMIT_RE.findall(report.root_cause):
-        if change is None or not change.commit.strip().lower().startswith(sha.lower()):
+    root_cause = report.root_cause
+    for sha in _ROOT_COMMIT_RE.findall(root_cause):
+        if not _root_cause_names_commit(sha, change):
+            errors.append(
+                f"root_cause references commit {sha} but causal_change does not name it"
+            )
+    for sha in _FULL_SHA_RE.findall(root_cause):
+        if not _root_cause_names_commit(sha, change):
             errors.append(
                 f"root_cause references commit {sha} but causal_change does not name it"
             )

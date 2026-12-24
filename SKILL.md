@@ -36,7 +36,15 @@ cairn triage --replay evals/cassettes/disk_full.json \
   "Alert: ingest halted with write failures at 02:16. Investigate."
 ```
 
-Use `--quiet` to print only the report. Verify the checkout with `python scripts/verify.py` (or `make verify`).
+Use `--quiet` to print only the report. Verify the checkout with `python scripts/verify.py` (or `make verify`), which runs lint, tests, the generated-UI-data freshness check and the eval gate offline. Node.js is optional locally for the browser-verifier parity test in `tests/test_ui.py`; CI runs it.
+
+## Static UI and security
+
+`ui/index.html` is a static demo built from the real replay: a live browser mirror of the grounding verifier (grounded plus four tampered presets, editable fields), highlighted evidence excerpts, the benchmark scorecard, an approved/stale memory ledger and a reference audit of `usejog.com` and `forerunner.sh` (`docs/AUDIT.md`). Regenerate with `python scripts/build_ui_data.py` and check with `--check`. It makes no external requests and has a strict CSP.
+
+- `git` subprocesses use a scrubbed environment, literal pathspecs, a timeout and bounded output; `read_file`, telemetry, memory and provider responses are size-bounded; path, symlink, NUL and drive/UNC escapes are refused.
+- Non-loopback provider endpoints must use HTTPS (or explicitly `CAIRN_ALLOW_INSECURE_HTTP=1`); redirects are refused; cassettes are schema-validated and size-capped.
+- See `SECURITY.md` for the full threat model and `docs/AUDIT.md` for the reference audit and plan matrix.
 
 ## Use on a real alert
 
@@ -80,4 +88,6 @@ Records are Markdown (`INC-NNN.md`) with frontmatter: approver, approval timesta
 
 - `README.md`: full CLI, configuration and security notes
 - `docs/ARCHITECTURE.md`: run flow and seams
+- `docs/AUDIT.md`: release audit, security hardening table and reference audit
+- `ui/index.html`: static demo workbench, scorecard and memory ledger (no network)
 - `evals/runner.py`: deterministic benchmark scorecard and eval gate

@@ -50,8 +50,13 @@ class Policy:
             raise PermissionDenied(
                 "run_cmd is disabled. Set CAIRN_ALLOW_RUN_CMD=1 to enable it."
             )
-        if not argv:
+        if not isinstance(argv, list) or not argv:
             raise PermissionDenied("empty command")
+        if len(argv) > 32:
+            raise PermissionDenied("too many arguments (max 32)")
+        for item in argv:
+            if not isinstance(item, str) or len(item) > 500 or "\x00" in item:
+                raise PermissionDenied("each argument must be a short string without NUL")
         if argv[0] not in self.cmd_allowlist:
             raise PermissionDenied(
                 f"command '{argv[0]}' is not allowlisted. "
@@ -64,8 +69,13 @@ class Policy:
         path-traversal bug and it is trivial to get wrong with naive string
         prefix checks.
         """
+        if not isinstance(relative, str) or "\x00" in relative:
+            raise PermissionDenied("path must be a string without NUL bytes")
         root = self.sandbox_root.resolve()
-        candidate = (root / relative).resolve()
+        try:
+            candidate = (root / relative).resolve()
+        except (OSError, RuntimeError) as exc:
+            raise PermissionDenied(f"cannot resolve path '{relative}': {exc}") from exc
         if candidate != root and root not in candidate.parents:
             raise PermissionDenied(f"path '{relative}' escapes sandbox root {root}")
         return candidate

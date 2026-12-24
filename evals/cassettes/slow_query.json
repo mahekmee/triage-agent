@@ -5,7 +5,7 @@
     "origin": "deterministic scripted benchmark (not a live-model recording)",
     "model": "mock-model",
     "task": "Alert: p99 latency 2400ms at 11:55. Investigate.",
-    "recorded_at": "2026-12-21T06:31:48+00:00",
+    "recorded_at": "2026-12-24T04:10:30+00:00",
     "turns": 6,
     "verifiable": true
   },
@@ -30,7 +30,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "7ed10abbe239d36cf3f90c66cf9ab9ea73c9e0a7cb5e30baf5cc640a7c91a45f"
+      "request_hash": "1884b963da7d25b2a88b4a7a22e59984ca2b9a0de350be1cc2dbb9b04e1e6a06"
     },
     {
       "message": {
@@ -53,7 +53,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "c3a607b8c60a572b7780942ab540b4ecec1ac3b7bb244355596f5a3319a9dde5"
+      "request_hash": "680c4cf813a6e57903d6f4143b8f5b2213c8bd5366c7111a0467e79eaf047bfd"
     },
     {
       "message": {
@@ -75,7 +75,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "5ac189520a2b2efe057405e8eaa0c0cf6d9864532774e57af9c7a4448798f3b8"
+      "request_hash": "1acf3cee3913430208002a7442e2e8e07a66bf3e9650da9fcc8995ac4817c6df"
     },
     {
       "message": {
@@ -97,7 +97,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "15d0a5f0c24d8cbbc44b3b1e1460058b1ced9133307d9abd20ffe54ad6846680"
+      "request_hash": "c1179d6ef767a7f111a59f8a9f59c29cd3774760ba3f38acf20570e3c8f6cca4"
     },
     {
       "message": {
@@ -120,7 +120,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "9d04079805f92b53628f39a691274a4c3d9f91dd5073a758b4469147d46e335a"
+      "request_hash": "d7c8e84121ead44992656572048e9c2b25d0e310d73d4567392c7019c8447336"
     },
     {
       "message": {
@@ -134,7 +134,7 @@
         "output_tokens": 80,
         "cache_read_tokens": 0
       },
-      "request_hash": "9bbb5c58cfa85877ddd05b01edf64fda0db3d5d1835ca7fb3139c5634aa85b4d"
+      "request_hash": "03c74f8d398c6787e0673853213d746d8b7e019adc73fa10f6a294f65d426391"
     }
   ]
 }

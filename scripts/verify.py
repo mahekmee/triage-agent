@@ -1,9 +1,9 @@
-"""Reproducible verification: lint, tests and the eval gate.
+"""Reproducible verification: lint, tests, generated UI data and the eval gate.
 
     python scripts/verify.py          # current interpreter / environment
     python scripts/verify.py --venv   # isolated temporary venv, editable install
 
-The three commands mirror the README "Verify the checkout" block. Tests run
+The four commands mirror the README "Verify the checkout" block. Tests run
 with pytest plugin autoload disabled so an ambient plugin cannot change
 collection, and CAIRN_* environment variables are cleared so a local shell
 configuration cannot alter the result.
@@ -63,6 +63,7 @@ def _verify(python_exe: str, env: dict[str, str]) -> int:
     commands = [
         ("lint", [*_tool(python_exe, "ruff"), "check", "."]),
         ("tests", [python_exe, "-m", "pytest", "-q"]),
+        ("ui-data", [python_exe, "scripts/build_ui_data.py", "--check"]),
         ("evals", [python_exe, "evals/runner.py"]),
     ]
     results = [_run(label, argv, env) for label, argv in commands]

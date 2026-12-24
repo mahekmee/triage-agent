@@ -13,6 +13,8 @@ No claim without a quote, no memory without a grounded report, no causal claim w
 - [README.md](https://github.com/mahekmee/triage-agent/blob/main/README.md): quickstart, CLI reference, configuration, security and scope
 - [SKILL.md](https://github.com/mahekmee/triage-agent/blob/main/SKILL.md): instructions for coding agents that want to install or use Cairn
 - [docs/ARCHITECTURE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/ARCHITECTURE.md): run flow, seams and invariants
+- [docs/AUDIT.md](https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md): plan matrix, security hardening, UI notes and audit of `usejog.com` / `forerunner.sh`
+- [ui/index.html](https://github.com/mahekmee/triage-agent/blob/main/ui/index.html): self-contained static demo (live verifier mirror, evidence highlights, benchmark scorecard, memory ledger, reference audit)
 - [SECURITY.md](https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md): threat model and reporting
 - [CONTRIBUTING.md](https://github.com/mahekmee/triage-agent/blob/main/CONTRIBUTING.md): development rules and change workflow
 - [CHANGELOG.md](https://github.com/mahekmee/triage-agent/blob/main/CHANGELOG.md): release history
@@ -31,8 +33,13 @@ No claim without a quote, no memory without a grounded report, no causal claim w
 ```bash
 ruff check .
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -q
+python scripts/build_ui_data.py --check
 python evals/runner.py
 python scripts/verify.py
 ```
 
-No network or API key is needed for tests, replay or evals. The bundled cassettes are deterministic scripted benchmarks, not live-model recordings.
+No network or API key is needed for tests, replay, the static UI data check or evals. `ui/data.js` is generated deterministically from real offline replay runs. The bundled cassettes are deterministic scripted benchmarks, not live-model recordings. `tests/test_ui.py` checks Python/Node verifier parity when `node` is installed (CI runs it); `tests/test_security.py` includes two symlink tests that require symlink privilege (Windows skips them, Linux CI runs them).
+
+## Static UI
+
+Open `ui/index.html` directly or run `python -m http.server 8000 -d ui`. The page has a strict CSP, no inline scripts/styles/handlers, no external fonts or requests, and renders all generated text with `textContent`. It is a demo mirror of the Python verifier, not a replacement for it.

@@ -74,10 +74,13 @@ registry.dispatch_with_timeout
 ```
 
 - Tools are deny-by-default: only `Policy.allowed_tools` are advertised and dispatchable.
-- `read_file` resolves paths with `Path.resolve()` and verifies containment in the configured repository root, blocking `..` and symlink escapes.
-- `run_cmd` is disabled by default, requires `CAIRN_ALLOW_RUN_CMD=1`, uses an argv allowlist, runs without a shell and is not advertised when disabled.
-- Code tools (`src/cairn/codeintel.py`) call git with an argv list, `GIT_LITERAL_PATHSPECS=1`, `GIT_TERMINAL_PROMPT=0`, a wall-clock timeout and bounded output. They reject absolute/`..` paths, validate commit SHAs, and omit author identity.
+- `read_file` resolves paths with `Path.resolve()` and verifies containment in the configured repository root, blocking `..`, NUL and symlink escapes.
+- `run_cmd` is disabled by default, requires `CAIRN_ALLOW_RUN_CMD=1`, validates argv length/types, uses an argv allowlist, runs without a shell, uses a scrubbed environment with `cwd` confined to the sandbox, bounds captured output and is not advertised when disabled.
+- Code tools (`src/cairn/codeintel.py`) call git with an argv list, a scrubbed environment (literal pathspecs, no prompt, global/system config disabled, host `GIT_*` knobs dropped), a wall-clock timeout and bounded output/commit reads. They reject absolute/`..`/drive/UNC paths, validate commit SHAs and search patterns, and omit author identity.
 - Tool failures are returned to the model as observations, never raised into the loop.
+- Telemetry, memory notes, provider URLs/responses, cassettes and CLI inputs are size/time bounded and schema-validated; symlinked or oversized memory/index targets are refused. See `SECURITY.md` and `docs/AUDIT.md`.
+
+GitHub Actions workflows are SHA-pinned; `.github/workflows/codeql.yml`, `.github/workflows/pages.yml` (static `ui/` deploy on `main`) and `.github/dependabot.yml` are configured under `.github/`.
 
 ## Telemetry fixtures
 
@@ -97,6 +100,12 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 `RecordingProvider` wraps a live provider and records only successful responses. Each response is bound to a SHA-256 request hash covering messages (including tool outputs) and tool specs. `MockProvider.from_cassette(..., verify=True)` recomputes the hash at replay time and raises `CassetteMismatch`, which the loop maps to `cassette_stale` rather than retrying as a transient error. This catches stale prompt, memory, schema or telemetry state.
 
 `--record` requires a live provider and immediately replays the saved cassette to verify the same status and step count. `--replay` uses the cassette offline. The committed eval cassettes are clearly marked scripted benchmarks; they are generated against the real demo-repo tools, not recorded from a live model.
+
+## Static UI and data regeneration
+
+`scripts/build_ui_data.py` is a deterministic generator (no wall-clock timestamps or temp paths) that builds the demo repo, replays `disk_full`, runs `verify_report` over one grounded and four tampered presets, writes/revalidates an approved memory note in a temporary directory, runs the benchmark scorecard and emits `ui/data.js`; `--check` verifies freshness in tests, CI and `scripts/verify.py`.
+
+`ui/` is a static self-contained page with a strict CSP meta, no inline scripts/styles/handlers and no external requests. `ui/app.js` renders with `textContent`; `ui/verifier.js` mirrors `src/cairn/verify.py` for the demo workbench and is checked against the Python verifier on every preset by `tests/test_ui.py`. Python remains the enforcement point. `.github/workflows/pages.yml` deploys `ui/` from `main`; `docs/AUDIT.md` records the UI design, browser checks and the public audit of `usejog.com` and `forerunner.sh`.
 
 ## Demo repository and evals
 

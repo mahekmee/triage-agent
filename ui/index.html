@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="Cairn is an open-source, read-only incident investigation harness: every claim quotes a tool result, every causal claim names a real commit, and every memory is approved and revalidated.">
+  <meta name="color-scheme" content="dark">
+  <title>Cairn — grounded incident investigation</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="Cairn home">
+        <img src="favicon.svg" alt="" width="24" height="24">
+        <span class="brand-word">cairn</span>
+        <span class="brand-tag mono">v0.2</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#gap">Audit</a>
+        <a href="#verifier">Verifier</a>
+        <a href="#benchmark">Benchmark</a>
+        <a href="#memory">Memory</a>
+        <a href="#security">Security</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="topbar-actions">
+        <span class="chip chip-mit mono">MIT · open source</span>
+        <a class="btn btn-small" href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero container" id="top" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> Grounded incident investigation for git-backed services</p>
+        <h1 id="hero-title">Your agent's incident report. <em>Proven, line by line.</em></h1>
+        <p class="lede">Cairn reads one alert, investigates with read-only telemetry and git tools, and reports the incident with verbatim evidence — including the commit, file and symbol that caused it when a code change is implicated.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#verifier">Try the grounding verifier</a>
+          <a class="btn" href="#benchmark">See the replay scorecard</a>
+        </div>
+        <p class="invariant-line">
+          <span>No claim without a quote.</span>
+          <span>No memory without a grounded report.</span>
+          <span>No causal claim without a change.</span>
+        </p>
+      </div>
+
+      <aside class="terminal-card" aria-label="Real deterministic replay result">
+        <div class="terminal-head">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="mono terminal-title">demo / disk_full</span>
+          <span class="chip chip-green mono">replayed offline</span>
+        </div>
+        <div class="terminal-body" id="hero-terminal" role="log" aria-label="Replay trace"></div>
+        <div class="terminal-stats" id="hero-terminal-stats"></div>
+      </aside>
+    </section>
+
+    <section class="stats-strip" aria-label="Project facts at a glance">
+      <div class="container stats-grid">
+        <div class="stat">
+          <strong id="stat-evals">3/3</strong>
+          <span>benchmark cases localized on a real git repo</span>
+        </div>
+        <div class="stat">
+          <strong id="stat-tamper">4/4</strong>
+          <span>tampered claims rejected by the verifier</span>
+        </div>
+        <div class="stat">
+          <strong id="stat-steps">6</strong>
+          <span>investigation steps in the bounded replay, no network needed</span>
+        </div>
+        <div class="stat">
+          <strong>MIT</strong>
+          <span>open source · only pydantic and the Python stdlib</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section container" id="gap" aria-labelledby="gap-title">
+      <div class="section-head">
+        <p class="kicker">01 / reference audit · December 2026</p>
+        <h2 id="gap-title">Execution is solved. <em>Trust in the output is not.</em></h2>
+        <p>We inspected <a href="https://usejog.com/" target="_blank" rel="noopener noreferrer">usejog.com</a> and <a href="https://forerunner.sh/" target="_blank" rel="noopener noreferrer">forerunner.sh</a> — public pages and response headers only, no authenticated areas. Both make agent CI faster and cheaper. Neither proves that an agent's incident diagnosis is true to what its tools saw, or keeps an approved, revalidatable incident record.</p>
+      </div>
+
+      <div class="audit-grid">
+        <article class="card audit-card">
+          <header class="card-top">
+            <div>
+              <p class="mono card-label">AUDIT / 01</p>
+              <h3>usejog.com</h3>
+            </div>
+            <span class="chip mono">runners + sandboxes</span>
+          </header>
+          <p class="audit-lede">A hosted runner and sandbox platform with unusually thorough public documentation and a careful web security posture.</p>
+          <h4 class="list-title">What it gets right</h4>
+          <ul class="ticks">
+            <li>Strict Content-Security-Policy with per-script/style hashes plus HSTS, COOP, frame, referrer and permissions headers.</li>
+            <li>Deep docs for runners, code review, pricing and caching; explicit escape hatch for public forks and write-access isolation.</li>
+            <li>Human-gated job codes, per-second billing and a clear "one line workflow change" migration story.</li>
+            <li>Server-rendered marketing and docs built as a real product surface, not a placeholder.</li>
+          </ul>
+          <h4 class="list-title open">What it doesn't do</h4>
+          <ul class="dots">
+            <li>It runs and isolates your agent's CI jobs; it does not verify whether the agent's incident report quotes the tool output it actually observed.</li>
+            <li>No causal-change proof: nothing checks that the named commit, file and symbol were returned by a code tool.</li>
+            <li>No incident memory ledger with an explicit human approver, report hash and git revalidation.</li>
+          </ul>
+        </article>
+
+        <article class="card audit-card">
+          <header class="card-top">
+            <div>
+              <p class="mono card-label">AUDIT / 02</p>
+              <h3>forerunner.sh</h3>
+            </div>
+            <span class="chip mono">agent-scale CI</span>
+          </header>
+          <p class="audit-lede">A sharp dark, dashed-hairline marketing page for fast CI with warm starts, local NVMe and per-job microVM isolation.</p>
+          <h4 class="list-title">What it gets right</h4>
+          <ul class="ticks">
+            <li>Clear hardware and cost story: bare-metal Zen 5, local disk, x86_64 and native arm64, billed by the second.</li>
+            <li>Warm-start and cache positioning: jobs start from restored snapshots before the queue builds up.</li>
+            <li>A distinctive visual language — near-black panels, dashed borders and compact mono labels — that inspired this page's look.</li>
+          </ul>
+          <h4 class="list-title open">What the audit found</h4>
+          <ul class="dots">
+            <li>At audit time the site exposed a landing page; nav targets such as docs, pricing, blog, sign in, GitHub and Slack were <span class="mono">#</span> placeholders in the served HTML.</li>
+            <li>Response headers lacked CSP, HSTS, frame, referrer and permissions policies beyond the CDN defaults.</li>
+            <li>And like any runner, it stops at execution: there is no transcript-grounded verifier, approval record or revalidatable incident memory.</li>
+          </ul>
+        </article>
+      </div>
+
+      <div class="gap-answer card">
+        <div class="gap-copy">
+          <p class="kicker">THE MISSING LAYER</p>
+          <h3>Runners make agent work cheaper. <em>Cairn makes the answer auditable.</em></h3>
+          <p>An isolated microVM proves <strong>where</strong> code ran. It says nothing about whether the agent invented a commit, paraphrased a log line, or remembered an incident that was never approved. Cairn sits after the run and enforces the part both references leave to trust.</p>
+        </div>
+        <ol class="flow" aria-label="From alert to revalidatable memory">
+          <li class="flow-step">
+            <span class="mono flow-num">01</span>
+            <strong>Alert</strong>
+            <span>one incident or issue</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">→</li>
+          <li class="flow-step flow-runner">
+            <span class="mono flow-num">02</span>
+            <strong>Runner</strong>
+            <span>Jog / Forerunner / CI: isolated compute</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">→</li>
+          <li class="flow-step">
+            <span class="mono flow-num">03</span>
+            <strong>Agent report</strong>
+            <span>schema-validated JSON</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">→</li>
+          <li class="flow-step flow-cairn">
+            <span class="mono flow-num">04</span>
+            <strong>Cairn verifier</strong>
+            <span>quotes · commits · paths · symbols · memory</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">→</li>
+          <li class="flow-step flow-cairn">
+            <span class="mono flow-num">05</span>
+            <strong>Human approval</strong>
+            <span>named approver + report SHA-256</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">→</li>
+          <li class="flow-step flow-cairn">
+            <span class="mono flow-num">06</span>
+            <strong>Memory ledger</strong>
+            <span>Markdown + JSONL, revalidated against git</span>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section section-tinted" id="verifier" aria-labelledby="verifier-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">02 / grounding verifier</p>
+          <h2 id="verifier-title">Edit a claim. <em>Watch it fail against the transcript.</em></h2>
+          <p>This is a live browser mirror of <span class="mono">src/cairn/verify.py</span> running on the real tool outputs captured from the offline <span class="mono">disk_full</span> replay. Pick a preset or edit the fields, then run the verifier. The Python verifier remains the enforcement point in the loop.</p>
+        </div>
+
+        <div class="workbench">
+          <div class="case-list" id="preset-list" aria-label="Verifier presets"></div>
+
+          <div class="card verifier-panel">
+            <form id="verify-form" autocomplete="off">
+              <div class="field">
+                <label for="edit-quote">evidence[0].quote <span class="label-note">query_logs</span></label>
+                <textarea id="edit-quote" rows="3" spellcheck="false"></textarea>
+              </div>
+              <div class="field-grid">
+                <div class="field field-wide">
+                  <label for="edit-root">root_cause</label>
+                  <textarea id="edit-root" rows="3" spellcheck="false"></textarea>
+                </div>
+                <div class="field">
+                  <label for="edit-commit">causal_change.commit</label>
+                  <input id="edit-commit" type="text" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="edit-path">causal_change.path</label>
+                  <input id="edit-path" type="text" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="edit-symbol">causal_change.symbol</label>
+                  <input id="edit-symbol" type="text" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="edit-past">past_context</label>
+                  <input id="edit-past" type="text" spellcheck="false">
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Run verifier</button>
+                <button type="button" class="btn" id="reset-preset">Reset to preset</button>
+                <span class="mono small status-note" id="match-status" aria-live="polite"></span>
+              </div>
+            </form>
+
+            <div class="verdict" id="verdict" aria-live="polite">
+              <p class="verdict-title mono" id="verdict-title"></p>
+              <ul class="verdict-errors" id="verdict-errors"></ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="evidence-head">
+          <h3>Evidence checked against real tool output</h3>
+          <p class="mono small">three quotes · three tools · exact substring match</p>
+        </div>
+        <div class="evidence-strip" id="evidence-strip"></div>
+      </div>
+    </section>
+
+    <section class="section container" id="benchmark" aria-labelledby="benchmark-title">
+      <div class="section-head">
+        <p class="kicker">03 / benchmark scorecard</p>
+        <h2 id="benchmark-title">Replay it yourself. <em>No model key required.</em></h2>
+        <p>Cairn builds a deterministic git repository, plants three regressions and replays scripted cassettes through the real read-only tools. The gate fails on stale cassettes, ungrounded output, wrong localization or an incorrect memory citation.</p>
+      </div>
+
+      <div class="score-totals" id="scorecard-totals"></div>
+
+      <div class="card table-card">
+        <div class="table-scroll">
+          <table class="score-table">
+            <thead>
+              <tr>
+                <th scope="col">Case</th>
+                <th scope="col">Status</th>
+                <th scope="col">Steps</th>
+                <th scope="col">Tokens in / out</th>
+                <th scope="col">Cost</th>
+                <th scope="col">Expected causal change</th>
+                <th scope="col">Memory</th>
+              </tr>
+            </thead>
+            <tbody id="scorecard-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <p class="honesty-note" id="scorecard-note"></p>
+    </section>
+
+    <section class="section section-tinted" id="memory" aria-labelledby="memory-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">04 / incident memory ledger</p>
+          <h2 id="memory-title">A memory you can <em>audit and revoke.</em></h2>
+          <p>Plain Markdown plus a derived JSONL index — no vector database. A note exists only after a human approves a grounded report. It records who approved it, when, the SHA-256 of the exact report, its retrieval signature, and the causal change to revalidate against git.</p>
+        </div>
+
+        <div class="memory-grid">
+          <article class="card memory-note" id="memory-approved" aria-label="Approved incident record generated from the replay"></article>
+          <div class="memory-side">
+            <article class="card stale-card" id="memory-stale" aria-label="Stale record detection demo"></article>
+            <article class="card prior-card" id="memory-prior" aria-label="Retrieved prior incident note"></article>
+          </div>
+        </div>
+
+        <div class="command-row">
+          <code class="mono">cairn remember --report report.json --approved-by alice --repo .</code>
+          <code class="mono">cairn memory --verify --repo .demo-repo</code>
+          <code class="mono">cairn forget INC-001</code>
+        </div>
+      </div>
+    </section>
+
+    <section class="section container" id="security" aria-labelledby="security-title">
+      <div class="section-head">
+        <p class="kicker">05 / security by construction</p>
+        <h2 id="security-title">Assumes the model — and the repo — <em>can be hostile.</em></h2>
+        <p>Cairn is read-only by design: it proposes a fix and never executes remediation. Logs, diffs, repository files and retrieved notes are treated as untrusted data, and every external boundary is bounded.</p>
+      </div>
+
+      <div class="security-grid">
+        <article class="card security-card">
+          <span class="mono sec-index">01</span>
+          <h3>No shell, scrubbed git</h3>
+          <p>Git helpers use argv lists, literal pathspecs, safe.directory for one repo, no ext-diff or textconv, and an environment stripped of inherited <span class="mono">GIT_*</span> knobs and secrets.</p>
+        </article>
+        <article class="card security-card">
+          <span class="mono sec-index">02</span>
+          <h3>Bounded everywhere</h3>
+          <p>Wall-clock timeouts, byte caps on tool, git and provider output, capped file reads, bounded alert/report input, and hard step, token and dollar budgets.</p>
+        </article>
+        <article class="card security-card">
+          <span class="mono sec-index">03</span>
+          <h3>Path and symlink containment</h3>
+          <p>Every path resolves before containment is checked. Symlink escapes are refused for repository reads, telemetry files and memory notes; derived index writes are atomic and never follow symlinks.</p>
+        </article>
+        <article class="card security-card">
+          <span class="mono sec-index">04</span>
+          <h3>Provider traffic rules</h3>
+          <p>Remote model URLs must be HTTPS, credentials and query strings are refused, redirects are never followed, and cassette loads are schema-checked and size-capped.</p>
+        </article>
+        <article class="card security-card">
+          <span class="mono sec-index">05</span>
+          <h3>Verifier is not optional</h3>
+          <p>Quotes must be verbatim and meaningful, refs must appear in that tool's output, commit prefixes cannot match mid-SHA, symbols need token boundaries, and memory citations must match supplied notes.</p>
+        </article>
+        <article class="card security-card">
+          <span class="mono sec-index">06</span>
+          <h3>Open-source supply chain</h3>
+          <p>CI actions are pinned to commit SHAs, CodeQL and Dependabot are configured, tests run with pytest plugin autoload disabled, and this UI ships a strict CSP with no external requests.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section section-tinted" id="faq" aria-labelledby="faq-title">
+      <div class="container faq-wrap">
+        <div class="section-head">
+          <p class="kicker">06 / honest answers</p>
+          <h2 id="faq-title">Questions a careful team <em>should ask.</em></h2>
+        </div>
+        <div class="faq-list">
+          <details open>
+            <summary>Is Cairn a CI runner like Jog or Forerunner?</summary>
+            <p>No. Cairn is the verification and memory layer that runs after an agent finishes. Run it inside any runner or CI job: it is read-only and needs Python 3.11+, git and one telemetry source.</p>
+          </details>
+          <details>
+            <summary>Does the demo call a live language model?</summary>
+            <p>No. Everything on this page comes from deterministic replay cassettes executed against a freshly built demo repository, plus the real verifier and memory writer. Live runs are supported through Anthropic or any OpenAI-compatible endpoint, and <span class="mono">--record</span> captures a live run to a verifiable cassette.</p>
+          </details>
+          <details>
+            <summary>Are the benchmark numbers model benchmarks?</summary>
+            <p>Not in the usual sense. The committed cassettes are scripted tool calls against real read-only git tools, not recordings of a model. They stabilize prompt, schema and telemetry regressions; the dataset is intentionally three cases, so use <span class="mono">--record</span> to extend it with real model runs.</p>
+          </details>
+          <details>
+            <summary>What stops an agent from writing a plausible but false incident?</summary>
+            <p>Schema validation, then transcript grounding: every evidence item must quote a tool that actually ran, and every causal claim must name a commit, path and symbol present in code-tool output. Failures are fed back for at most two retries, then the run ends as <span class="mono">invalid_output</span> or <span class="mono">ungrounded</span>.</p>
+          </details>
+          <details>
+            <summary>Can the agent modify production or overwrite memory?</summary>
+            <p>No. Tools are read-only by default and <span class="mono">run_cmd</span> is off unless explicitly enabled. Remediation is a suggestion only. Memory writes need a non-blank <span class="mono">--approved-by</span>, reject blame language, create files exclusively and are revalidated against git.</p>
+          </details>
+          <details>
+            <summary>Is prompt injection solved?</summary>
+            <p>No, and we do not claim it is. Tool output and retrieved notes are marked as untrusted data, output is truncated, the report is grounding-checked and no remediation action exists. Keep a human review step in front of any action.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="section container" aria-labelledby="adopt-title">
+      <div class="card adopt-card">
+        <div>
+          <p class="kicker">TRY THE HARNESS</p>
+          <h2 id="adopt-title">One alert in. <em>One grounded report out.</em></h2>
+          <p>Clone the repository, run the offline checks, then replay the demo incident against your own git repo. No API key is needed for tests, evals or replay.</p>
+        </div>
+        <div class="adopt-actions">
+          <a class="btn btn-primary" href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>
+          <a class="btn" href="https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md" target="_blank" rel="noopener noreferrer">Read the full audit ↗</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="favicon.svg" alt="" width="20" height="20">
+        <span class="mono">CAIRN</span>
+        <span class="footer-note">Grounded incident investigation. Read-only by construction.</span>
+      </div>
+      <nav class="footer-links" aria-label="Project links">
+        <a href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md" target="_blank" rel="noopener noreferrer">Audit</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a>
+      </nav>
+    </div>
+    <div class="container footer-bottom mono">
+      <span>© 2026 Cairn contributors</span>
+      <span>Static page · strict CSP · no external requests</span>
+    </div>
+  </footer>
+
+  <noscript>
+    <p class="noscript">This page's interactive verifier needs JavaScript. The full source, audit and docs are in the GitHub repository linked above.</p>
+  </noscript>
+
+  <script src="data.js"></script>
+  <script src="verifier.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

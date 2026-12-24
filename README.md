@@ -5,7 +5,7 @@
 [![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-140%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-172-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-3%2F3-success)
 
 > **Core invariant:** no claim without a quote, no memory without a grounded report, no causal claim without a change.
@@ -13,6 +13,8 @@
 Cairn is a small, dependency-light harness for a 20–30 person engineering team that wants an agent it can audit. Every evidence item must quote an exact substring from a tool that actually ran. Every `causal_change` must name a real commit/path/symbol returned by a code tool and be backed by code-tool evidence. Every remembered incident must come from a grounded report, carry an explicit human approver, and be revalidated against the repository.
 
 The package is `cairn-agent` (module `cairn`, console script `cairn`). The repository is still hosted at [github.com/mahekmee/triage-agent](https://github.com/mahekmee/triage-agent); rename the project URL when the repository itself is renamed.
+
+A self-contained static demo and reference audit live in [`ui/`](ui/) and [`docs/AUDIT.md`](docs/AUDIT.md): it runs a live browser mirror of the verifier on the real replay transcript, shows the evidence highlights, benchmark scorecard and approval-gated memory ledger, and documents the audit of `usejog.com` and `forerunner.sh` plus the security hardening in this release.
 
 ---
 
@@ -68,11 +70,12 @@ Add the optional Anthropic SDK with `pip install -e ".[dev,anthropic]"`. The Ope
 ```bash
 ruff check .
 pytest -q
+python scripts/build_ui_data.py --check
 python evals/runner.py
-python scripts/verify.py   # runs the same three checks offline
+python scripts/verify.py   # runs the same checks offline
 ```
 
-`python scripts/verify.py --venv` (or `make verify-venv`) runs the checks inside a temporary isolated virtualenv with an editable install (this needs access to a package index for build/dev dependencies); `make verify` runs them in the current environment. `verify.py` disables pytest plugin autoload and clears `CAIRN_*` variables so an ambient setup cannot change the result.
+`python scripts/verify.py --venv` (or `make verify-venv`) runs the checks inside a temporary isolated virtualenv with an editable install (this needs access to a package index for build/dev dependencies); `make verify` runs them in the current environment. `verify.py` disables pytest plugin autoload and clears `CAIRN_*` variables so an ambient setup cannot change the result. Node.js is optional locally: the browser-verifier parity test in `tests/test_ui.py` skips if `node` is absent, and CI runs it.
 
 Expected shape of the eval gate (counts are deterministic; wall time varies):
 
@@ -183,6 +186,35 @@ cairn triage --record /tmp/disk_full.json --repo .demo-repo \
 
 ---
 
+## Static UI and reference audit
+
+[`ui/index.html`](ui/index.html) is a static, dependency-free page generated from real offline runs:
+
+- **Live verifier workbench** — a browser mirror of `src/cairn/verify.py` runs on the actual tool outputs from the `disk_full` replay. Pick a grounded preset or one of four tampered reports (paraphrased quote, fabricated commit, wrong symbol, uncited memory), edit the fields and watch the verdict change. Python `verify.py` remains the enforcement point; `tests/test_ui.py` checks that both produce identical errors on every preset.
+- **Evidence strip, scorecard and memory ledger** — quotes are highlighted inside the exact tool output they came from; benchmark totals are computed from `evals/runner.py`; the approved note is written from the replay report with an approver, report SHA-256 and git revalidation, alongside a deliberately stale commit rejection and ranked prior-note retrieval.
+- **Reference audit** — `usejog.com` (thorough docs, strict CSP/security headers, hosted runners/sandboxes, human-gated job codes) and `forerunner.sh` (microVM/warm-start/cache/per-second story, distinctive dashed-hairline visual language, but at audit time `#` placeholder nav links and no CSP/HSTS/frame/referrer/permissions headers beyond CDN defaults). Both stop at execution; neither verifies agent claims against tool output or keeps approval-gated, revalidatable incident memory. The full findings, method and limitations are in [`docs/AUDIT.md`](docs/AUDIT.md).
+
+```bash
+python -m http.server 8000 -d ui    # then open http://127.0.0.1:8000/
+# or open ui/index.html directly; it makes no external requests
+python scripts/build_ui_data.py     # regenerate ui/data.js after changing the demo
+python scripts/build_ui_data.py --check
+```
+
+`ui/data.js` is deterministic (no wall-clock timestamps or temp paths) and is checked for freshness in tests, CI and `scripts/verify.py`. The page ships a strict Content-Security-Policy meta (`default-src 'none'; script-src 'self'; style-src 'self'; ...; connect-src 'none'`), no inline scripts/styles/handlers, no external fonts or requests, and renders all generated content with `textContent` rather than HTML injection. `.github/workflows/pages.yml` deploys `ui/` to GitHub Pages from `main`; enable **Settings → Pages → GitHub Actions** once in the repository. The demo calls no live model, and the UI is not a server or a replacement for the Python verifier.
+
+### Security hardening
+
+The release also hardens the harness boundaries covered in [`SECURITY.md`](SECURITY.md) and `tests/test_security.py`:
+
+- git subprocesses use a scrubbed environment (no inherited `GIT_*` knobs or secrets, global/system config disabled, literal pathspecs, bounded output and commit file reads);
+- `read_file`, `run_cmd`, telemetry, memory, provider responses and CLI inputs are size/time bounded; path, NUL, drive/UNC and symlink escapes are refused;
+- provider URLs require HTTPS off-loopback (loopback HTTP and explicit `CAIRN_ALLOW_INSECURE_HTTP=1` excepted), redirects are never followed, and cassettes are schema-validated and size-capped;
+- the verifier requires meaningful quotes, checks `ref` against that tool's output, anchors commit prefixes and symbols at token boundaries, and requires root-cause SHAs to match `causal_change`;
+- CI actions are pinned to commit SHAs; CodeQL, Dependabot and the Pages workflow are configured under `.github/`.
+
+---
+
 ## CLI reference
 
 ```text
@@ -258,7 +290,7 @@ Code tools are read-only helpers over a local git repository. They invoke git wi
 | `blame` | Commit, date, summary and code for one line (no author identity) |
 | `run_cmd` | Disabled by default; requires `CAIRN_ALLOW_RUN_CMD=1` plus an argv allowlist |
 
-Telemetry is loaded by the telemetry tools only, from either a JSON fixture (`--fixture`) or the zero-dependency `files` directory connector (`--source-dir`). Production files live outside the repository sandbox so `read_file` cannot read an incident's answer key. Path resolution uses `Path.resolve()` and containment checks rather than string prefixes, blocking `..` traversal and symlink-style sibling escapes.
+`--fixture` and `--source-dir` loads are done by the telemetry tools only and bounded by size and symlink-safe containment; production files live outside the repository sandbox. Path resolution uses `Path.resolve()` and containment checks rather than string prefixes, blocking `..` traversal and symlink-style sibling escapes. Git helpers run with a scrubbed environment (`GIT_CONFIG_NOSYSTEM`, null global config, literal pathspecs, no prompt, no secrets) and cap output/file reads. Details and the reference audit are in [`docs/AUDIT.md`](docs/AUDIT.md).
 
 ---
 
@@ -275,6 +307,8 @@ Schema validation proves a report is well-formed. The verifier in `src/cairn/ver
    - the symbol, when supplied, appears in that output for the matching commit;
    - any commit SHA cited in `root_cause` must match `causal_change.commit`.
 4. If `past_context` is set, it must name an incident note that was supplied to the model for this run.
+
+- **Grounding contract.** Every evidence quote must be a meaningful verbatim substring of the named tool's recorded output (optional `ref` must also appear there). A causal change must cite a real commit/path/symbol from code-tool output (prefix and symbol anchors cannot match mid-token); any root-cause commit SHA must match `causal_change`; any `past_context` must name a supplied note.
 
 Schema or grounding errors are fed back to the model as a retry message. The loop retries at most twice and then ends with a first-class terminal status rather than accepting a plausible-sounding but unproven report.
 
@@ -327,8 +361,9 @@ All settings come from process environment variables. `.env.example` documents t
 |---|---|---|
 | `CAIRN_PROVIDER` | unset | `anthropic` or `openai-compatible`; required for live `triage` |
 | `CAIRN_MODEL` | unset (`claude-sonnet-4-5` for `anthropic`) | Model id; also drives pricing lookup |
-| `CAIRN_BASE_URL` | `http://127.0.0.1:11434/v1` | Endpoint for `openai-compatible` |
+| `CAIRN_BASE_URL` | `http://127.0.0.1:11434/v1` | Endpoint for `openai-compatible`; non-loopback hosts must be `https` |
 | `CAIRN_API_KEY` | unset | Bearer key for `openai-compatible` (blank for local Ollama) |
+| `CAIRN_ALLOW_INSECURE_HTTP` | unset | Set to `1` to allow plain `http` for a non-loopback `CAIRN_BASE_URL` on a trusted network |
 | `ANTHROPIC_API_KEY` | unset | Required for `anthropic` |
 | `CAIRN_REPO` | `.` | Git repository under investigation; sandbox root for `read_file` and code tools |
 | `CAIRN_FIXTURE` | unset | Telemetry JSON fixture path for this incident (keep outside the repo sandbox) |
@@ -360,10 +395,12 @@ The example workflow is documentation, not exercised by CI; it needs a live prov
 
 ## Security and scope
 
-- **Read-only by construction.** Cairn proposes `suggested_fix`; it does not execute remediation. `run_cmd` is off by default and gated by a feature flag plus argv allowlist.
-- **Prompt injection remains in scope.** Logs, diffs and repository files are untrusted data. Output truncation, grounding verification and the absence of remediation limit blast radius, but a real-world deployment should still treat tool output as potentially adversarial.
+- **Read-only and bounded by construction.** Cairn proposes `suggested_fix`; it does not execute remediation. `run_cmd` is off by default and gated by a feature flag plus argv allowlist. Git subprocesses run with a scrubbed environment; reads, git output, tool output, provider responses and CLI inputs are bounded; paths and symlinks are resolved before containment checks.
+- **Untrusted model and provider boundaries.** Model output is schema-validated and grounding-verified. Provider URLs require HTTPS off-loopback, redirects are refused, and cassettes are schema-validated and size-capped.
+- **Prompt injection remains in scope.** Logs, diffs and repository files are untrusted data. Output truncation, grounding verification and the absence of remediation limit blast radius, but a real-world deployment should still treat tool output as potentially adversarial. Keep a human review step in front of any action.
 - **Provider data flow.** A live run sends the alert, retrieved memory, tool schemas and tool results to your configured model provider. Local OpenAI-compatible endpoints keep that traffic local. Traces and cassettes can contain tool output; treat them as potentially sensitive and redact before sharing.
-- **No live-model verification in this repository's CI.** The default checks are offline. See [SECURITY.md](SECURITY.md) for the security policy and [CONTRIBUTING.md](CONTRIBUTING.md) for development rules.
+- **Static UI posture.** `ui/` ships a strict CSP meta, no inline scripts/styles/handlers and no external requests; all dynamic text is set with `textContent`.
+- **No live-model verification in this repository's CI.** The default checks are offline. See [SECURITY.md](SECURITY.md) for the security policy, [docs/AUDIT.md](docs/AUDIT.md) for the audit and [CONTRIBUTING.md](CONTRIBUTING.md) for development rules.
 
 ---
 
@@ -388,16 +425,15 @@ fixtures/
   telemetry/       incident telemetry fixtures
   memory/          isolated memory fixture for evals
 evals/             dataset, scorer, scorecard, gate, scripted cassettes
-scripts/           cassette regeneration + verify.py reproducible checks
+scripts/           cassette + UI-data generation and verify.py reproducible checks
 examples/          example GitHub Actions incident-triage workflow
-llms.txt           machine-readable project index
-SKILL.md           coding-agent skill instructions
-tests/             unit, behavioral, CLI and offline tests
+ui/                static demo page, verifier mirror, generated data.js and favicon
+tests/             unit, behavioral, CLI, security, UI and offline tests
 incidents/         default incident memory directory (one example note)
-docs/              architecture deep-dive
+docs/              architecture deep-dive + release audit (AUDIT.md)
 ```
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for run flow, seams and invariants, [`SECURITY.md`](SECURITY.md) for the threat model, [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, and [`CHANGELOG.md`](CHANGELOG.md) for release history.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for run flow and seams, [`docs/AUDIT.md`](docs/AUDIT.md) for the release audit and reference comparison, [`SECURITY.md`](SECURITY.md) for the threat model, [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, and [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 ## License
 

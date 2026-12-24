@@ -13,15 +13,22 @@ human-readable and git-diffable.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 from cairn.codeintel import GitError, commit_exists, read_at_commit
 from cairn.output import IncidentReport
+
+MAX_NOTE_BYTES = 512 * 1024
+MAX_APPROVER_CHARS = 200
+MAX_RESOLUTION_CHARS = 2000
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _STOPWORDS = frozenset(
@@ -122,18 +129,42 @@ def parse_note(text: str) -> tuple[dict[str, str], str]:
     return meta, normalized[end + 5 :].lstrip("\n")
 
 
-def load_entries(directory: Path) -> list[MemoryEntry]:
-    """Read every `.md` note under `directory`; unreadable files are skipped."""
+def _read_note(path: Path) -> str | None:
+    """Read a regular, non-symlink Markdown note within the size cap."""
     try:
-        paths = sorted(p for p in directory.iterdir() if p.is_file() and p.suffix == ".md")
+        if path.is_symlink() or not path.is_file():
+            return None
+        info = path.stat()
+        if info.st_size > MAX_NOTE_BYTES:
+            return None
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_NOTE_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > MAX_NOTE_BYTES:
+        return None
+    return raw.decode("utf-8")
+
+
+def load_entries(directory: Path) -> list[MemoryEntry]:
+    """Read every regular `.md` note under `directory`; other entries are skipped."""
+    try:
+        paths = sorted(
+            p
+            for p in directory.iterdir()
+            if p.suffix == ".md" and not p.is_symlink() and p.is_file()
+        )
     except OSError:
         return []
     entries: list[MemoryEntry] = []
     for path in paths:
         try:
-            meta, body = parse_note(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
+            text = _read_note(path)
+        except UnicodeDecodeError:
+            text = None
+        if text is None:
             continue
+        meta, body = parse_note(text)
         entries.append(MemoryEntry(name=path.name, path=path, meta=meta, body=body))
     return entries
 
@@ -367,6 +398,10 @@ def write_incident(
     approver = (approved_by or "").strip()
     if not approver:
         raise ApprovalRequiredError("explicit approval required: pass --approved-by <name>")
+    if len(approver) > MAX_APPROVER_CHARS:
+        raise ApprovalRequiredError(f"approver name is too long (max {MAX_APPROVER_CHARS})")
+    if resolution and len(resolution) > MAX_RESOLUTION_CHARS:
+        raise MemoryError(f"resolution is too long (max {MAX_RESOLUTION_CHARS} characters)")
     if not report.evidence:
         raise MemoryError("cannot remember a report without grounded evidence")
     fields = {
@@ -428,7 +463,18 @@ def refresh_index(incidents_dir: Path) -> Path:
             )
         )
     path = incidents_dir / "index.jsonl"
-    path.write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise MemoryError(f"refusing to write derived index through {path}")
+    payload = "\n".join(rows) + ("\n" if rows else "")
+    handle, tmp_name = tempfile.mkstemp(prefix=".index-", suffix=".tmp", dir=incidents_dir)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(payload)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
     return path
 
 

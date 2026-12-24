@@ -15,6 +15,12 @@ versioning: [SemVer](https://semver.org/).
 - **Benchmark scorecard** — eval output now reports per-case tokens, cost and wall time, plus totals, step p50/p95 and a memory-precision dimension (expected citation vs distractor must be `null`).
 - **Reproducible checks** — `scripts/verify.py` (`make verify`, `make verify-venv`), CI matrix on Python 3.11/3.12, and offline tests that block socket connections while running the eval gate and replay path.
 - **Distribution docs** — root `llms.txt`, `SKILL.md` for coding agents, and `examples/github-actions/incident-triage.yml` showing triage on `incident`-labelled issues with a grounded comment.
+- **Static UI and reference audit** — self-contained page in `ui/` with a live browser mirror of the verifier over real replay outputs, an evidence-highlight strip, benchmark scorecard, approved/stale memory ledger and a public audit of `usejog.com` and `forerunner.sh`; `scripts/build_ui_data.py` deterministically generates `ui/data.js` (`--check` in tests, CI and `scripts/verify.py`), with strict CSP, no external requests and `docs/AUDIT.md` documenting the audit and plan matrix.
+- **Supply-chain workflows** — CI actions pinned to commit SHAs, `.github/workflows/codeql.yml`, `.github/workflows/pages.yml` and `.github/dependabot.yml`; `tests/test_ui.py` checks data freshness, CSP/self-containment, verifier parity with Node and script syntax.
+
+### Security
+
+- **Defense hardening** — git helpers run with a scrubbed environment and literal pathspecs; git, `read_file`, `run_cmd`, telemetry, memory and provider responses are size/time bounded; symlinks and path escapes are refused for repo reads, telemetry, memory notes and derived index writes; provider URLs require HTTPS off-loopback (or explicit `CAIRN_ALLOW_INSECURE_HTTP=1`), refuse redirects and validate cassettes; verifier checks quote meaning, `ref` presence, commit/symbol token boundaries and full-SHA root-cause agreement; CLI/memory inputs are capped. Covered by `tests/test_security.py`.
 
 ## [0.2.0] - 2026-12-21
 
