@@ -114,8 +114,13 @@ Files:
 - `ui/index.html` — static page; sections: hero replay terminal, why/flow,
   verifier workbench, benchmark scorecard, memory ledger, security, FAQ,
   adoption, footer.
-- `ui/styles.css` — dark dashed-hairline visual language, responsive to 390 px,
-  reduced-motion handling, focus-visible styles.
+- `ui/styles.css` — monochrome dark editorial theme: original grayscale
+  landscape backdrop with fixed legibility scrim, frosted-glass header and cards,
+  serif display headings, clean sans body text and mono labels; semantic
+  green/red only for pass/fail state; responsive to 390 px, reduced-motion
+  handling, focus-visible styles.
+- `ui/assets/background.webp` — original procedural grayscale landscape backdrop
+  (2400x1350, generated locally; no third-party imagery).
 - `ui/app.js` — renders all generated content from `window.CAIRN_DATA` using
   `textContent`; wires preset buttons, live form edits, reset and verdict.
 - `ui/verifier.js` — UMD browser/Node mirror of `src/cairn/verify.py`.
@@ -125,6 +130,8 @@ Files:
   `evals/cassettes/disk_full.json`, runs `verify_report` on grounded and tampered
   reports, writes/revalidates an approved memory note in a temp directory, runs
   the benchmark scorecard, and emits deterministic JSON.
+- `scripts/build_ui_background.py` — optional dev generator for the original
+  backdrop image (Pillow + numpy; not a runtime dependency).
 
 Regenerate and check:
 
