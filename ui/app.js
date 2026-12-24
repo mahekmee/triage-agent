@@ -107,7 +107,7 @@
             " · " +
             plural(showcase.tool_calls, "tool call", "tool calls") +
             " · grounded",
-          "t-lime",
+          "t-accent",
         ],
       ]);
     }
