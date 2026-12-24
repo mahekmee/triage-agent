@@ -148,6 +148,13 @@ def test_ui_html_is_self_contained_and_locked_down() -> None:
         assert "@import" not in text
 
 
+def test_ui_contains_no_third_party_references() -> None:
+    for name in ("index.html", "styles.css", "app.js", "verifier.js", "data.js"):
+        text = (UI / name).read_text(encoding="utf-8").lower()
+        for needle in ("usejog", "forerunner", "reference audit"):
+            assert needle not in text, f"{name} references {needle}"
+
+
 def test_app_script_uses_existing_ids() -> None:
     html = (UI / "index.html").read_text(encoding="utf-8")
     ids = set(re.findall(r'\bid="([^"]+)"', html))

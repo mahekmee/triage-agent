@@ -105,7 +105,7 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 
 `scripts/build_ui_data.py` is a deterministic generator (no wall-clock timestamps or temp paths) that builds the demo repo, replays `disk_full`, runs `verify_report` over one grounded and four tampered presets, writes/revalidates an approved memory note in a temporary directory, runs the benchmark scorecard and emits `ui/data.js`; `--check` verifies freshness in tests, CI and `scripts/verify.py`.
 
-`ui/` is a static self-contained page with a strict CSP meta, no inline scripts/styles/handlers and no external requests. `ui/app.js` renders with `textContent`; `ui/verifier.js` mirrors `src/cairn/verify.py` for the demo workbench and is checked against the Python verifier on every preset by `tests/test_ui.py`. Python remains the enforcement point. `.github/workflows/pages.yml` deploys `ui/` from `main`; `docs/AUDIT.md` records the UI design, browser checks and the public audit of `usejog.com` and `forerunner.sh`.
+`ui/` is a static self-contained page with a strict CSP meta, no inline scripts/styles/handlers and no external requests. `ui/app.js` renders with `textContent`; `ui/verifier.js` mirrors `src/cairn/verify.py` for the demo workbench and is checked against the Python verifier on every preset by `tests/test_ui.py`. Python remains the enforcement point. `.github/workflows/pages.yml` deploys `ui/` from `main`; `docs/AUDIT.md` records the UI design, browser checks and verification log.
 
 ## Demo repository and evals
 
