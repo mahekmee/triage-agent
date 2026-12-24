@@ -199,7 +199,10 @@ python -m http.server 8000 -d ui    # then open http://127.0.0.1:8000/
 # or open ui/index.html directly; it makes no external requests
 python scripts/build_ui_data.py     # regenerate ui/data.js after changing the demo
 python scripts/build_ui_data.py --check
+python scripts/build_ui_background.py  # optional: regenerate the local backdrop (Pillow + numpy)
 ```
+
+The page uses an original, locally generated monochrome landscape backdrop with a fixed dark scrim, frosted-glass header and cards, serif display headings and neutral sans/mono text; no color accent beyond semantic pass/fail green/red.
 
 `ui/data.js` is deterministic (no wall-clock timestamps or temp paths) and is checked for freshness in tests, CI and `scripts/verify.py`. The page ships a strict Content-Security-Policy meta (`default-src 'none'; script-src 'self'; style-src 'self'; ...; connect-src 'none'`), no inline scripts/styles/handlers, no external fonts or requests, and renders all generated content with `textContent` rather than HTML injection. `.github/workflows/pages.yml` deploys `ui/` to GitHub Pages from `main`; enable **Settings → Pages → GitHub Actions** once in the repository. The demo calls no live model, and the UI is not a server or a replacement for the Python verifier.
 
