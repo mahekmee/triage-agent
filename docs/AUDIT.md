@@ -114,8 +114,8 @@ Files:
 - `ui/index.html` — static page; sections: hero replay terminal, why/flow,
   verifier workbench, benchmark scorecard, memory ledger, security, FAQ,
   adoption, footer.
-- `ui/styles.css` — near-black dashed-hairline visual language with cool neutral
-  text and a restrained blue accent, responsive to 390 px,
+- `ui/styles.css` — monochrome near-black theme with thin hairlines, neutral
+  text and clean sans headings; responsive to 390 px,
   reduced-motion handling, focus-visible styles.
 - `ui/app.js` — renders all generated content from `window.CAIRN_DATA` using
   `textContent`; wires preset buttons, live form edits, reset and verdict.
