@@ -564,24 +564,6 @@ em {
   padding: 26px;
 }
 
-/* ------------------------------------------------------------------- audit */
-
-.audit-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  margin-bottom: 22px;
-}
-
-.audit-card {
-  transition: border-color 160ms ease, transform 160ms ease;
-}
-
-.audit-card:hover {
-  border-color: rgba(240, 251, 41, 0.35);
-  transform: translateY(-2px);
-}
-
 .card-top {
   display: flex;
   justify-content: space-between;
@@ -595,17 +577,6 @@ em {
   letter-spacing: 0.14em;
   color: var(--faint);
   margin-bottom: 6px;
-}
-
-.audit-card h3 {
-  font-size: 30px;
-  margin-bottom: 0;
-}
-
-.audit-lede {
-  color: #c9d0d7;
-  font-size: 14.5px;
-  margin-bottom: 20px;
 }
 
 .list-title {
@@ -1641,10 +1612,6 @@ em {
 
   .stat:nth-child(3) {
     padding-left: 0;
-  }
-
-  .audit-grid {
-    grid-template-columns: 1fr;
   }
 
   .workbench {

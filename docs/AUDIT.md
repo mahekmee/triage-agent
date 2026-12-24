@@ -1,11 +1,10 @@
 # Cairn v0.2 release audit
 
 **Date:** 2026-12-24
-**Scope:** `feat/cairn-v0.2` (`cairn-agent` 0.2.0 plus Unreleased), public reference
-sites `usejog.com` and `forerunner.sh`, and the new static UI in `ui/`.
-**Method:** source and test review, local offline runs, and unauthenticated public
-page/response-header inspection. This is an engineering release audit, not a
-third-party penetration test.
+**Scope:** `feat/cairn-v0.2` (`cairn-agent` 0.2.0 plus Unreleased) and the new
+static UI in `ui/`.
+**Method:** source and test review and local offline runs. This is an engineering
+release audit, not a third-party penetration test.
 
 There is no `docs/PLAN.md` in the repository. The plan of record is the
 [CHANGELOG](../CHANGELOG.md) (Unreleased plus 0.2.0), so section 1 maps every
@@ -62,7 +61,7 @@ and the static UI (`ui/` + `scripts/build_ui_data.py` + `tests/test_ui.py`).
   memory, providers, verifier, output schema and CLI; 23 regression tests in
   `tests/test_security.py`.
 - Self-contained static UI in `ui/` with a deterministic generator
-  (`scripts/build_ui_data.py`) and nine UI tests in `tests/test_ui.py`.
+  (`scripts/build_ui_data.py`) and ten UI tests in `tests/test_ui.py`.
 - Supply-chain files: pinned CI actions, `.github/dependabot.yml`,
   `.github/workflows/codeql.yml`, `.github/workflows/pages.yml`.
 - `docs/AUDIT.md` (this file) and updated README/CHANGELOG/SECURITY/ARCHITECTURE/
@@ -70,102 +69,7 @@ and the static UI (`ui/` + `scripts/build_ui_data.py` + `tests/test_ui.py`).
 
 ---
 
-## 2. Reference audit: Jog and Forerunner
-
-Public pages and response headers were inspected on 2026-12-24; no authenticated
-areas, API endpoints or load testing were accessed. Saved copies of the public
-HTML were used for consistency. Forerunner's DNS was intermittent during the
-check, so its observations describe the captured public response.
-
-| Dimension | usejog.com | forerunner.sh | Cairn v0.2 |
-|---|---|---|---|
-| Category | Hosted runners/sandboxes and CI infrastructure | Agent-scale CI on isolated microVMs | Post-run grounding verifier + approved incident memory |
-| Public docs depth | Extensive: runners, code review, pricing, caching, migration | Landing page at audit time; deeper content not exposed | README, architecture, security, audit, skill, examples |
-| Hosted isolation / speed story | Runners/sandboxes, caching, per-second billing | Firecracker microVMs, warm starts, caches, local NVMe, x86_64/arm64, per-second billing | Not a runner: reads a repo and telemetry; proposes a fix, never executes it |
-| Human gate / safe defaults | Human-gated job codes; fork and write-access isolation | Not described on the landing page | Named approver required for memory; read-only tools; no remediation action |
-| Web security headers on audited page | Strict CSP with per-script/style hashes plus HSTS, COOP, frame, referrer and permissions headers | No CSP, HSTS, frame, referrer or permissions policy beyond CDN defaults | Static UI ships strict CSP meta; Pages deployment is static; repo CI uses pinned actions + CodeQL |
-| Verifies every agent claim against tool output | Not part of the runner product surface | Not part of the runner product surface | Yes: verbatim quote, source called, optional ref present in that tool output |
-| Verifies causal change against git | No | No | Yes: commit/path/symbol from code-tool output, root-cause SHA agreement |
-| Approval-gated, revalidatable incident memory | No | No | Yes: Markdown `INC-NNN.md` + derived JSONL index, `approved_by`, timestamp, report SHA-256, `memory --verify` against git, `forget` |
-
-### What each reference gets right
-
-**usejog.com**
-
-- Strict Content-Security-Policy with script/style hashes, plus HSTS, COOP,
-  frame-ancestors, Referrer-Policy and Permissions-Policy. This is a strong
-  default we mirrored in spirit for the static UI (strict CSP, no external
-  requests, no inline scripts/styles/handlers).
-- Documentation is treated as a product surface: runners, code review, caching,
-  pricing and migration are documented rather than hand-waved. It makes the
-  platform auditable by users.
-- Fork and write-access isolation, human-gated job codes and careful auth
-  boundaries show security thinking beyond the marketing page.
-
-**forerunner.sh**
-
-- Clear hardware and cost story: microVM isolation, warm starts, restored
-  caches, local NVMe, native arm64, billed by the second.
-- A distinctive visual language: near-black panels, dashed hairlines, compact
-  mono labels and a single high-contrast accent. That directly inspired the UI
-  layout (with a lime signal accent and editorial serif headlines).
-- Focused, legible messaging — a small number of claims, each concrete.
-
-### Where both stop
-
-Both are execution platforms: they answer **where and how fast code runs**.
-Neither publicly describes a layer that answers **whether the agent's incident
-report is true to what it observed** or **whether an incident memory should be
-trusted later**.
-
-- A runner cannot know that an evidence quote was paraphrased, that a cited
-  commit does not exist, that a symbol was never in the diff, or that
-  `past_context` cites a note that was never retrieved.
-- A runner does not own the post-run approval record (who approved, when, hash
-  of the exact report) or revalidation of the stored causal change against git.
-
-### The gap Cairn fills
-
-```text
-alert → runner/agent execution → schema-validated report
-      → Cairn transcript verifier → human approval
-      → INC-NNN.md with report SHA-256 + signature + causal change
-      → cairn memory --verify against git
-```
-
-The UI in `ui/` makes this concrete rather than describing it abstractly:
-
-1. A **live verifier workbench** runs a browser mirror of `verify.py` over the
-   actual tool outputs captured from the deterministic `disk_full` replay.
-   Presets include a grounded report and four tampered variants (quote,
-   commit, symbol, uncited memory). Users can edit fields and watch the verdict
-   change immediately.
-2. An **evidence strip** shows all three replay quotes highlighted inside the
-   exact tool output they came from.
-3. A **benchmark scorecard** is rendered from `evals/runner.py` output, with the
-   honesty note that cassettes are deterministic scripted benchmarks, not
-   live-model recordings.
-4. A **memory ledger** displays an approved note generated during data build
-   (approver, timestamp, report SHA-256, signature, causal change, revalidation
-   against the demo repo) plus a stale-record rejection demo and ranked prior
-   note retrieval.
-5. A **reference audit** section states the findings above and the security
-   posture of the harness.
-
-### Reference audit limitations
-
-- Only public HTML and response headers were inspected; no login, API, private
-  docs or vulnerability testing. Product claims are quoted as stated publicly.
-- Findings are point-in-time (2026-12-24) and may change.
-- Forerunner's landing nav links were `#` placeholders in the captured response;
-  that may reflect a staged rollout rather than a permanent state. It is
-  reported as observed, not as a verdict on the company.
-- The reference audit is not an endorsement or a security certification of
-  either service.
-
----
-
-## 3. Security hardening in this pass
+## 2. Security hardening in this pass
 
 Threat model: model output, telemetry, repository content and retrieved memory
 are untrusted. The harness is read-only and proposes remediation; it never
@@ -203,13 +107,13 @@ code and are covered by `tests/test_security.py` (23 tests).
 
 ---
 
-## 4. Static UI
+## 3. Static UI
 
 Files:
 
-- `ui/index.html` — static page; sections: hero replay terminal, reference
-  audit/gap, verifier workbench, benchmark scorecard, memory ledger, security,
-  FAQ, adoption, footer.
+- `ui/index.html` — static page; sections: hero replay terminal, why/flow,
+  verifier workbench, benchmark scorecard, memory ledger, security, FAQ,
+  adoption, footer.
 - `ui/styles.css` — dark dashed-hairline visual language, responsive to 390 px,
   reduced-motion handling, focus-visible styles.
 - `ui/app.js` — renders all generated content from `window.CAIRN_DATA` using
@@ -266,7 +170,7 @@ left open and unmerged for maintainer review.
 
 ---
 
-## 5. Verification log
+## 4. Verification log
 
 Run from the repository root on 2026-12-24:
 
@@ -278,13 +182,13 @@ python evals/runner.py                    # PASSED 3/3 (100%), memory=3/3
 python scripts/verify.py                  # 4/4 checks passed
 ```
 
-Test count: **172 tests** collected — **170 passed, 2 skipped** on the Windows
+Test count: **173 tests** collected — **171 passed, 2 skipped** on the Windows
 checkout (Python 3.12). The two skips are the symlink tests in
 `tests/test_security.py` that require symlink privilege; Linux CI (Python 3.11 and
-3.12) runs them. `tests/test_ui.py` ran all 9 tests (Node v24 available for the
+3.12) runs them. `tests/test_ui.py` ran all 10 tests (Node v24 available for the
 JavaScript parity and syntax checks), and `evals/test_evals.py` ran all 4. The
 JavaScript-language browser checks were performed separately with headless
-Edge/Chromium, as described in section 4.
+Edge/Chromium, as described in section 3.
 
 Benchmark scorecard (deterministic scripted cassettes):
 
@@ -296,7 +200,7 @@ Benchmark scorecard (deterministic scripted cassettes):
 
 ---
 
-## 6. Residual risks and follow-ups
+## 5. Residual risks and follow-ups
 
 1. **No live-model benchmark in CI.** The three-case scripted gate stabilizes
    prompts, tool schemas, telemetry, memory and grounding, but it is not an
@@ -304,16 +208,13 @@ Benchmark scorecard (deterministic scripted cassettes):
    alerts to extend the dataset before making broad model-performance claims.
 2. **Prompt injection is mitigated, not eliminated.** Keep human review in front
    of suggested remediation and any new tools that add write or network actions.
-3. **Reference audit is point-in-time and public-surface only.** Forerunner's
-   placeholder nav links and header posture may change; re-check before reusing
-   the comparison in launch material.
-4. **GitHub-side configuration.** CodeQL, Pages and Dependabot take effect once
+3. **GitHub-side configuration.** CodeQL, Pages and Dependabot take effect once
    the workflows are on the default branch (or opened as PRs). Pages requires
    enabling GitHub Actions as the source. Branch protection or required checks
    for `codeql` and `ci` are repository settings, not files in this change.
-5. **UI/Python verifier parity is test-enforced, not shared code.** The Python
+4. **UI/Python verifier parity is test-enforced, not shared code.** The Python
    verifier is authoritative; the JS mirror is demo-only. The parity test fails
    if preset error text or ordering diverges.
-6. **PR #2 remains open and unmerged** for maintainer review. PR #1 had already
+5. **PR #2 remains open and unmerged** for maintainer review. PR #1 had already
    been merged on 2026-12-23 (`882e225`, head `f263236`) before this pass; the
    two later commits were pushed to `feat/cairn-v0.2` and are proposed in PR #2.

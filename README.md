@@ -5,7 +5,7 @@
 [![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-172-brightgreen)
+![Tests](https://img.shields.io/badge/tests-173-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-3%2F3-success)
 
 > **Core invariant:** no claim without a quote, no memory without a grounded report, no causal claim without a change.
@@ -14,7 +14,7 @@ Cairn is a small, dependency-light harness for a 20–30 person engineering team
 
 The package is `cairn-agent` (module `cairn`, console script `cairn`). The repository is still hosted at [github.com/mahekmee/triage-agent](https://github.com/mahekmee/triage-agent); rename the project URL when the repository itself is renamed.
 
-A self-contained static demo and reference audit live in [`ui/`](ui/) and [`docs/AUDIT.md`](docs/AUDIT.md): it runs a live browser mirror of the verifier on the real replay transcript, shows the evidence highlights, benchmark scorecard and approval-gated memory ledger, and documents the audit of `usejog.com` and `forerunner.sh` plus the security hardening in this release.
+A self-contained static demo lives in [`ui/`](ui/): it runs a live browser mirror of the verifier on the real replay transcript and shows the evidence highlights, benchmark scorecard and approval-gated memory ledger. [`docs/AUDIT.md`](docs/AUDIT.md) records the release audit, security hardening and verification log.
 
 ---
 
@@ -186,13 +186,13 @@ cairn triage --record /tmp/disk_full.json --repo .demo-repo \
 
 ---
 
-## Static UI and reference audit
+## Static UI
 
 [`ui/index.html`](ui/index.html) is a static, dependency-free page generated from real offline runs:
 
 - **Live verifier workbench** — a browser mirror of `src/cairn/verify.py` runs on the actual tool outputs from the `disk_full` replay. Pick a grounded preset or one of four tampered reports (paraphrased quote, fabricated commit, wrong symbol, uncited memory), edit the fields and watch the verdict change. Python `verify.py` remains the enforcement point; `tests/test_ui.py` checks that both produce identical errors on every preset.
 - **Evidence strip, scorecard and memory ledger** — quotes are highlighted inside the exact tool output they came from; benchmark totals are computed from `evals/runner.py`; the approved note is written from the replay report with an approver, report SHA-256 and git revalidation, alongside a deliberately stale commit rejection and ranked prior-note retrieval.
-- **Reference audit** — `usejog.com` (thorough docs, strict CSP/security headers, hosted runners/sandboxes, human-gated job codes) and `forerunner.sh` (microVM/warm-start/cache/per-second story, distinctive dashed-hairline visual language, but at audit time `#` placeholder nav links and no CSP/HSTS/frame/referrer/permissions headers beyond CDN defaults). Both stop at execution; neither verifies agent claims against tool output or keeps approval-gated, revalidatable incident memory. The full findings, method and limitations are in [`docs/AUDIT.md`](docs/AUDIT.md).
+- **Why Cairn** — a concise explanation of the missing layer: execution platforms isolate compute, while Cairn grounds every claim in the tool transcript and keeps approval-gated, revalidatable incident memory.
 
 ```bash
 python -m http.server 8000 -d ui    # then open http://127.0.0.1:8000/
@@ -290,7 +290,7 @@ Code tools are read-only helpers over a local git repository. They invoke git wi
 | `blame` | Commit, date, summary and code for one line (no author identity) |
 | `run_cmd` | Disabled by default; requires `CAIRN_ALLOW_RUN_CMD=1` plus an argv allowlist |
 
-`--fixture` and `--source-dir` loads are done by the telemetry tools only and bounded by size and symlink-safe containment; production files live outside the repository sandbox. Path resolution uses `Path.resolve()` and containment checks rather than string prefixes, blocking `..` traversal and symlink-style sibling escapes. Git helpers run with a scrubbed environment (`GIT_CONFIG_NOSYSTEM`, null global config, literal pathspecs, no prompt, no secrets) and cap output/file reads. Details and the reference audit are in [`docs/AUDIT.md`](docs/AUDIT.md).
+`--fixture` and `--source-dir` loads are done by the telemetry tools only and bounded by size and symlink-safe containment; production files live outside the repository sandbox. Path resolution uses `Path.resolve()` and containment checks rather than string prefixes, blocking `..` traversal and symlink-style sibling escapes. Git helpers run with a scrubbed environment (`GIT_CONFIG_NOSYSTEM`, null global config, literal pathspecs, no prompt, no secrets) and cap output/file reads. Details and the hardening summary are in [`docs/AUDIT.md`](docs/AUDIT.md).
 
 ---
 

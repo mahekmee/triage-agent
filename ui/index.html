@@ -21,7 +21,7 @@
         <span class="brand-tag mono">v0.2</span>
       </a>
       <nav class="nav" aria-label="Primary">
-        <a href="#gap">Audit</a>
+        <a href="#why">Why</a>
         <a href="#verifier">Verifier</a>
         <a href="#benchmark">Benchmark</a>
         <a href="#memory">Memory</a>
@@ -84,67 +84,18 @@
       </div>
     </section>
 
-    <section class="section container" id="gap" aria-labelledby="gap-title">
+    <section class="section container" id="why" aria-labelledby="why-title">
       <div class="section-head">
-        <p class="kicker">01 / reference audit · December 2026</p>
-        <h2 id="gap-title">Execution is solved. <em>Trust in the output is not.</em></h2>
-        <p>We inspected <a href="https://usejog.com/" target="_blank" rel="noopener noreferrer">usejog.com</a> and <a href="https://forerunner.sh/" target="_blank" rel="noopener noreferrer">forerunner.sh</a> — public pages and response headers only, no authenticated areas. Both make agent CI faster and cheaper. Neither proves that an agent's incident diagnosis is true to what its tools saw, or keeps an approved, revalidatable incident record.</p>
-      </div>
-
-      <div class="audit-grid">
-        <article class="card audit-card">
-          <header class="card-top">
-            <div>
-              <p class="mono card-label">AUDIT / 01</p>
-              <h3>usejog.com</h3>
-            </div>
-            <span class="chip mono">runners + sandboxes</span>
-          </header>
-          <p class="audit-lede">A hosted runner and sandbox platform with unusually thorough public documentation and a careful web security posture.</p>
-          <h4 class="list-title">What it gets right</h4>
-          <ul class="ticks">
-            <li>Strict Content-Security-Policy with per-script/style hashes plus HSTS, COOP, frame, referrer and permissions headers.</li>
-            <li>Deep docs for runners, code review, pricing and caching; explicit escape hatch for public forks and write-access isolation.</li>
-            <li>Human-gated job codes, per-second billing and a clear "one line workflow change" migration story.</li>
-            <li>Server-rendered marketing and docs built as a real product surface, not a placeholder.</li>
-          </ul>
-          <h4 class="list-title open">What it doesn't do</h4>
-          <ul class="dots">
-            <li>It runs and isolates your agent's CI jobs; it does not verify whether the agent's incident report quotes the tool output it actually observed.</li>
-            <li>No causal-change proof: nothing checks that the named commit, file and symbol were returned by a code tool.</li>
-            <li>No incident memory ledger with an explicit human approver, report hash and git revalidation.</li>
-          </ul>
-        </article>
-
-        <article class="card audit-card">
-          <header class="card-top">
-            <div>
-              <p class="mono card-label">AUDIT / 02</p>
-              <h3>forerunner.sh</h3>
-            </div>
-            <span class="chip mono">agent-scale CI</span>
-          </header>
-          <p class="audit-lede">A sharp dark, dashed-hairline marketing page for fast CI with warm starts, local NVMe and per-job microVM isolation.</p>
-          <h4 class="list-title">What it gets right</h4>
-          <ul class="ticks">
-            <li>Clear hardware and cost story: bare-metal Zen 5, local disk, x86_64 and native arm64, billed by the second.</li>
-            <li>Warm-start and cache positioning: jobs start from restored snapshots before the queue builds up.</li>
-            <li>A distinctive visual language — near-black panels, dashed borders and compact mono labels — that inspired this page's look.</li>
-          </ul>
-          <h4 class="list-title open">What the audit found</h4>
-          <ul class="dots">
-            <li>At audit time the site exposed a landing page; nav targets such as docs, pricing, blog, sign in, GitHub and Slack were <span class="mono">#</span> placeholders in the served HTML.</li>
-            <li>Response headers lacked CSP, HSTS, frame, referrer and permissions policies beyond the CDN defaults.</li>
-            <li>And like any runner, it stops at execution: there is no transcript-grounded verifier, approval record or revalidatable incident memory.</li>
-          </ul>
-        </article>
+        <p class="kicker">01 / why cairn</p>
+        <h2 id="why-title">Execution is solved. <em>Trust in the output is not.</em></h2>
+        <p>A runner can isolate compute, and a model can write a confident incident report. Neither proves that the diagnosis is true to what the agent's tools actually saw, or that an incident record should be trusted weeks later.</p>
       </div>
 
       <div class="gap-answer card">
         <div class="gap-copy">
           <p class="kicker">THE MISSING LAYER</p>
           <h3>Runners make agent work cheaper. <em>Cairn makes the answer auditable.</em></h3>
-          <p>An isolated microVM proves <strong>where</strong> code ran. It says nothing about whether the agent invented a commit, paraphrased a log line, or remembered an incident that was never approved. Cairn sits after the run and enforces the part both references leave to trust.</p>
+          <p>An isolated microVM proves <strong>where</strong> code ran. It says nothing about whether the agent invented a commit, paraphrased a log line, or remembered an incident that was never approved. Cairn sits after the run and grounds every claim in the transcript.</p>
         </div>
         <ol class="flow" aria-label="From alert to revalidatable memory">
           <li class="flow-step">
@@ -155,8 +106,8 @@
           <li class="flow-arrow" aria-hidden="true">→</li>
           <li class="flow-step flow-runner">
             <span class="mono flow-num">02</span>
-            <strong>Runner</strong>
-            <span>Jog / Forerunner / CI: isolated compute</span>
+            <strong>Runner / CI</strong>
+            <span>isolated compute</span>
           </li>
           <li class="flow-arrow" aria-hidden="true">→</li>
           <li class="flow-step">
@@ -350,7 +301,7 @@
         </div>
         <div class="faq-list">
           <details open>
-            <summary>Is Cairn a CI runner like Jog or Forerunner?</summary>
+            <summary>Is Cairn a CI runner?</summary>
             <p>No. Cairn is the verification and memory layer that runs after an agent finishes. Run it inside any runner or CI job: it is read-only and needs Python 3.11+, git and one telemetry source.</p>
           </details>
           <details>

@@ -13,8 +13,8 @@ No claim without a quote, no memory without a grounded report, no causal claim w
 - [README.md](https://github.com/mahekmee/triage-agent/blob/main/README.md): quickstart, CLI reference, configuration, security and scope
 - [SKILL.md](https://github.com/mahekmee/triage-agent/blob/main/SKILL.md): instructions for coding agents that want to install or use Cairn
 - [docs/ARCHITECTURE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/ARCHITECTURE.md): run flow, seams and invariants
-- [docs/AUDIT.md](https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md): plan matrix, security hardening, UI notes and audit of `usejog.com` / `forerunner.sh`
-- [ui/index.html](https://github.com/mahekmee/triage-agent/blob/main/ui/index.html): self-contained static demo (live verifier mirror, evidence highlights, benchmark scorecard, memory ledger, reference audit)
+- [docs/AUDIT.md](https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md): release audit, plan matrix, security hardening and verification log
+- [ui/index.html](https://github.com/mahekmee/triage-agent/blob/main/ui/index.html): self-contained static demo (live verifier mirror, evidence highlights, benchmark scorecard, memory ledger)
 - [SECURITY.md](https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md): threat model and reporting
 - [CONTRIBUTING.md](https://github.com/mahekmee/triage-agent/blob/main/CONTRIBUTING.md): development rules and change workflow
 - [CHANGELOG.md](https://github.com/mahekmee/triage-agent/blob/main/CHANGELOG.md): release history
