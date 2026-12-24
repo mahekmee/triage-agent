@@ -26,6 +26,7 @@
         <a href="#why">Why</a>
         <a href="#verifier">Verifier</a>
         <a href="#benchmark">Benchmark</a>
+        <a href="#landscape">Landscape</a>
         <a href="#memory">Memory</a>
         <a href="#security">Security</a>
         <a href="#faq">FAQ</a>
@@ -234,10 +235,37 @@
       </div>
     </section>
 
+    <section class="section" id="landscape" aria-labelledby="landscape-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">04 / competitive benchmark</p>
+          <h2 id="landscape-title">What AI SRE platforms solve. <em>What they leave to Cairn.</em></h2>
+          <p>Hosted AI SRE platforms connect telemetry, triage alerts and now run investigations; open-source SRE agents query live stacks with any model. We reviewed their public product pages and compared what is actually exposed with what Cairn makes machine-checkable in your own repository.</p>
+        </div>
+
+        <div class="score-totals" id="landscape-proof"></div>
+
+        <div class="card table-card">
+          <div class="table-scroll">
+            <table class="score-table landscape-table">
+              <thead>
+                <tr id="landscape-head"></tr>
+              </thead>
+              <tbody id="landscape-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <p class="honesty-note" id="landscape-note"></p>
+
+        <div class="peer-grid" id="landscape-peers"></div>
+      </div>
+    </section>
+
     <section class="section section-tinted" id="memory" aria-labelledby="memory-title">
       <div class="container">
         <div class="section-head">
-          <p class="kicker">04 / incident memory ledger</p>
+          <p class="kicker">05 / incident memory ledger</p>
           <h2 id="memory-title">A memory you can <em>audit and revoke.</em></h2>
           <p>Plain Markdown plus a derived JSONL index — no vector database. A note exists only after a human approves a grounded report. It records who approved it, when, the SHA-256 of the exact report, its retrieval signature, and the causal change to revalidate against git.</p>
         </div>
@@ -261,7 +289,7 @@
     <section class="section" id="security" aria-labelledby="security-title">
       <div class="container">
       <div class="section-head">
-        <p class="kicker">05 / security by construction</p>
+        <p class="kicker">06 / security by construction</p>
         <h2 id="security-title">Assumes the model — and the repo — <em>can be hostile.</em></h2>
         <p>Cairn is read-only by design: it proposes a fix and never executes remediation. Logs, diffs, repository files and retrieved notes are treated as untrusted data, and every external boundary is bounded.</p>
       </div>
@@ -304,7 +332,7 @@
     <section class="section section-tinted" id="faq" aria-labelledby="faq-title">
       <div class="container faq-wrap">
         <div class="section-head">
-          <p class="kicker">06 / honest answers</p>
+          <p class="kicker">07 / honest answers</p>
           <h2 id="faq-title">Questions a careful team <em>should ask.</em></h2>
         </div>
         <div class="faq-list">

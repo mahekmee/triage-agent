@@ -1181,6 +1181,139 @@ em {
   padding-left: 13px;
 }
 
+/* --------------------------------------------------------------- landscape */
+
+.landscape-table {
+  min-width: 940px;
+}
+
+.landscape-table th {
+  vertical-align: top;
+  white-space: normal;
+}
+
+.cap-col-label {
+  display: block;
+  color: var(--text);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.cap-col-sub {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--faint);
+  white-space: normal;
+  max-width: 220px;
+}
+
+.cap-name {
+  display: block;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text);
+  max-width: 260px;
+}
+
+.cap-cell .cell-sub {
+  font-family: var(--sans);
+  font-size: 11.5px;
+  line-height: 1.45;
+  max-width: 230px;
+}
+
+.cap-state {
+  display: inline-block;
+  width: fit-content;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.cap-state.cap-yes {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cap-state.cap-partial {
+  color: #d0d0d0;
+  border-color: var(--line);
+}
+
+.cap-state.cap-no,
+.cap-state.cap-not-claimed {
+  color: var(--faint);
+  border-color: var(--line-soft);
+  background: transparent;
+}
+
+.peer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 22px;
+}
+
+.peer-card {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.peer-card .kicker {
+  margin-bottom: 2px;
+  color: var(--faint);
+  font-size: 9.5px;
+}
+
+.peer-card h3 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  margin-bottom: 6px;
+}
+
+.peer-label {
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.peer-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.62;
+  color: var(--muted);
+}
+
+.peer-text + .peer-label {
+  margin-top: 8px;
+}
+
+.peer-source {
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 10px;
+  color: var(--faint);
+}
+
 /* ------------------------------------------------------------------ memory */
 
 .memory-grid {
@@ -1598,6 +1731,10 @@ em {
   .evidence-strip,
   .security-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .peer-grid {
+    grid-template-columns: 1fr;
   }
 
   .adopt-card {

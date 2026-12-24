@@ -61,7 +61,8 @@ and the static UI (`ui/` + `scripts/build_ui_data.py` + `tests/test_ui.py`).
   memory, providers, verifier, output schema and CLI; 23 regression tests in
   `tests/test_security.py`.
 - Self-contained static UI in `ui/` with a deterministic generator
-  (`scripts/build_ui_data.py`) and ten UI tests in `tests/test_ui.py`.
+  (`scripts/build_ui_data.py`) and eleven UI tests in `tests/test_ui.py`,
+  including a competitive benchmark sourced from public competitor pages.
 - Supply-chain files: pinned CI actions, `.github/dependabot.yml`,
   `.github/workflows/codeql.yml`, `.github/workflows/pages.yml`.
 - `docs/AUDIT.md` (this file) and updated README/CHANGELOG/SECURITY/ARCHITECTURE/
@@ -112,8 +113,8 @@ code and are covered by `tests/test_security.py` (23 tests).
 Files:
 
 - `ui/index.html` — static page; sections: hero replay terminal, why/flow,
-  verifier workbench, benchmark scorecard, memory ledger, security, FAQ,
-  adoption, footer.
+  verifier workbench, benchmark scorecard, competitive landscape benchmark,
+  memory ledger, security, FAQ, adoption, footer.
 - `ui/styles.css` — monochrome dark editorial theme: original grayscale
   landscape backdrop with fixed legibility scrim, frosted-glass header and cards,
   serif display headings, clean sans body text and mono labels; semantic
@@ -129,7 +130,8 @@ Files:
 - `scripts/build_ui_data.py` — builds the demo repo, replays
   `evals/cassettes/disk_full.json`, runs `verify_report` on grounded and tampered
   reports, writes/revalidates an approved memory note in a temp directory, runs
-  the benchmark scorecard, and emits deterministic JSON.
+  the benchmark scorecard, derives the competitive benchmark proof counts from
+  those same runs, and emits deterministic JSON.
 - `scripts/build_ui_background.py` — optional dev generator for the original
   backdrop image (Pillow + numpy; not a runtime dependency).
 
@@ -154,8 +156,38 @@ Determinism: `ui/data.js` contains no wall-clock timestamps or temp paths; the
 memory approval timestamp is fixed at `2026-12-24T00:00:00+00:00`, and the demo
 repo path in the stale-note message is sanitized to `<demo-repo>`. Tests assert
 freshness, invariants, no temp paths, HTML/CSP rules, no inline handlers/styles,
-no HTML-injection sinks, existing DOM ids, Node syntax checks, and Python/JS
-verifier parity on all five presets.
+no HTML-injection sinks, existing DOM ids, Node syntax checks, landscape
+benchmark sourcing/honesty/proof parity, and Python/JS verifier parity on all
+five presets.
+
+### Competitive benchmark
+
+The `#landscape` section compares Cairn with six systems reviewed from their
+public product pages and documentation on 2026-12-24:
+
+- incident.io Investigations — https://incident.io/ai
+- Resolve.ai — https://www.resolve.ai/
+- Traversal — https://www.traversal.com/
+- Rootly Atlas — https://rootly.com/ai
+- NeuBird — https://www.neubird.ai/
+- HolmesGPT — https://github.com/HolmesGPT/holmesgpt
+
+What these systems solve publicly: hosted telemetry correlation, alert triage,
+evidence-backed RCA narratives, approval-gated remediation and incident memory
+inside their platforms; the open-source agent queries live stacks read-only with
+broad integrations. What none of them expose publicly as a user-runnable check:
+a per-claim verbatim quote verifier over a captured transcript, causal claims
+bound to real git commit/path/symbol objects, approval/report-SHA/git-revision
+memory revalidated locally against the repository, and deterministic offline
+replay with stale-cassette detection.
+
+The section labels these as **public capability claims, not hands-on tests**;
+"not claimed" means not stated in the material reviewed, not proof of absence.
+The matrix deliberately includes a row where Cairn is `no` (live integrations,
+alerting and autonomous remediation), and the measured proof strip is computed
+from the same generated verifier presets, replay scorecard and memory ledger —
+never hand-written. Regenerate `ui/data.js` after editing peers, matrix rows or
+the disclosure in `scripts/build_ui_data.py`.
 
 Browser checks performed during this audit (headless Edge/Chromium):
 
@@ -189,10 +221,10 @@ python evals/runner.py                    # PASSED 3/3 (100%), memory=3/3
 python scripts/verify.py                  # 4/4 checks passed
 ```
 
-Test count: **173 tests** collected — **171 passed, 2 skipped** on the Windows
+Test count: **174 tests** collected — **172 passed, 2 skipped** on the Windows
 checkout (Python 3.12). The two skips are the symlink tests in
 `tests/test_security.py` that require symlink privilege; Linux CI (Python 3.11 and
-3.12) runs them. `tests/test_ui.py` ran all 10 tests (Node v24 available for the
+3.12) runs them. `tests/test_ui.py` ran all 11 tests (Node v24 available for the
 JavaScript parity and syntax checks), and `evals/test_evals.py` ran all 4. The
 JavaScript-language browser checks were performed separately with headless
 Edge/Chromium, as described in section 3.
@@ -217,11 +249,16 @@ Benchmark scorecard (deterministic scripted cassettes):
    of suggested remediation and any new tools that add write or network actions.
 3. **GitHub-side configuration.** CodeQL, Pages and Dependabot take effect once
    the workflows are on the default branch (or opened as PRs). Pages requires
-   enabling GitHub Actions as the source. Branch protection or required checks
-   for `codeql` and `ci` are repository settings, not files in this change.
+   enabling GitHub Actions as the source; until then the `pages` workflow fails
+   at `configure-pages` with `Get Pages site failed ... Not Found`. Branch
+   protection or required checks for `codeql` and `ci` are repository settings,
+   not files in this change.
 4. **UI/Python verifier parity is test-enforced, not shared code.** The Python
    verifier is authoritative; the JS mirror is demo-only. The parity test fails
    if preset error text or ordering diverges.
-5. **PR #2 remains open and unmerged** for maintainer review. PR #1 had already
-   been merged on 2026-12-23 (`882e225`, head `f263236`) before this pass; the
-   two later commits were pushed to `feat/cairn-v0.2` and are proposed in PR #2.
+5. **Dependabot splits the CodeQL action pair.** Open PRs #12 (`init` to v4.39.7)
+   and #4 (`analyze` to v4.39.7) are both `mergeable=true` (no git conflict) but
+   fail `codeql / analyze (python)` because all `github/codeql-action` steps in
+   a workflow must run the same version. Group `github/codeql-action` in
+   `.github/dependabot.yml` or bump both steps in one PR; never merge the halves
+   separately. PR #10 was merged on 2026-12-24 (`b89ded4`).

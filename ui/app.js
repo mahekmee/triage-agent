@@ -502,6 +502,111 @@
     if (note) note.textContent = data.benchmark.honesty_note;
   }
 
+  /* ------------------------------------------------------------ landscape */
+
+  function capabilityCell(state, noteText) {
+    var cell = make("div", "cell-stack cap-cell");
+    append(
+      cell,
+      make("span", "cap-state cap-" + String(state).replace(/\s+/g, "-"), state),
+      make("span", "cell-sub", noteText)
+    );
+    return cell;
+  }
+
+  function setupLandscape() {
+    var landscape = data.landscape;
+    if (!landscape) return;
+
+    var proof = landscape.proof;
+    var proofNode = byId("landscape-proof");
+    if (proofNode) {
+      clear(proofNode);
+      append(
+        proofNode,
+        totalCard(
+          "Grounded accepted",
+          proof.verifier_accepted + "/" + proof.verifier_grounded,
+          "grounded presets pass verification"
+        ),
+        totalCard(
+          "Tampered rejected",
+          proof.verifier_rejected + "/" + proof.verifier_tampered,
+          proof.verifier_errors + " grounding errors caught"
+        ),
+        totalCard(
+          "Replay gate",
+          proof.replay_passed + "/" + proof.replay_cases,
+          "offline cassettes, no model key"
+        ),
+        totalCard(
+          "Memory revalidated",
+          proof.memory_revalidated + "/1",
+          "stale detection: " + proof.memory_stale_rejected + "/1 rejected"
+        )
+      );
+    }
+
+    var head = byId("landscape-head");
+    if (head) {
+      clear(head);
+      var corner = make("th", "", "Cairn capability");
+      corner.setAttribute("scope", "col");
+      head.appendChild(corner);
+      (landscape.columns || []).forEach(function (col) {
+        var th = document.createElement("th");
+        th.setAttribute("scope", "col");
+        append(
+          th,
+          make("span", "cap-col-label", col.label),
+          make("span", "cap-col-sub", col.sub)
+        );
+        head.appendChild(th);
+      });
+    }
+
+    var body = byId("landscape-body");
+    if (body) {
+      clear(body);
+      (landscape.matrix || []).forEach(function (row) {
+        var tr = document.createElement("tr");
+        var capTd = document.createElement("td");
+        capTd.appendChild(make("span", "cap-name", row.capability));
+        tr.appendChild(capTd);
+        (landscape.columns || []).forEach(function (col) {
+          var td = document.createElement("td");
+          td.appendChild(
+            capabilityCell(row[col.id], row[col.id + "_note"] || "")
+          );
+          tr.appendChild(td);
+        });
+        body.appendChild(tr);
+      });
+    }
+
+    var note = byId("landscape-note");
+    if (note) note.textContent = landscape.disclosure;
+
+    var peersNode = byId("landscape-peers");
+    if (peersNode) {
+      clear(peersNode);
+      (landscape.peers || []).forEach(function (peer) {
+        var card = make("article", "card peer-card");
+        append(
+          card,
+          make("p", "kicker", peer.kind),
+          make("h3", "", peer.name),
+          make("p", "peer-label", "Public claim"),
+          make("p", "peer-text", peer.public_claim),
+          make("p", "peer-label", "Left open for Cairn"),
+          make("p", "peer-text", peer.left_open),
+          make("p", "peer-source mono", peer.source)
+        );
+        peersNode.appendChild(card);
+      });
+    }
+  }
+
   /* --------------------------------------------------------------- memory */
 
   function metaRow(label, value, wide) {
@@ -657,6 +762,7 @@
     setupVerifier();
     setupEvidence();
     setupBenchmark();
+    setupLandscape();
     setupMemory();
   }
 

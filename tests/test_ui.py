@@ -89,6 +89,48 @@ def test_ui_data_invariants() -> None:
     assert "deterministic scripted" in data["benchmark"]["honesty_note"]
 
 
+def test_ui_landscape_benchmark_matches_proof() -> None:
+    data = _load_data()
+    landscape = data["landscape"]
+    assert landscape["reviewed"] == "2026-12-24"
+    assert "not a hands-on test" in landscape["disclosure"]
+    assert "read-only" in landscape["disclosure"]
+
+    columns = [col["id"] for col in landscape["columns"]]
+    assert columns == ["saas", "oss", "cairn"]
+    assert len(landscape["peers"]) >= 5
+    for peer in landscape["peers"]:
+        for field in ("name", "kind", "public_claim", "left_open", "source"):
+            assert peer[field].strip()
+
+    allowed = {"yes", "partial", "no", "not claimed"}
+    assert len(landscape["matrix"]) >= 5
+    for row in landscape["matrix"]:
+        assert row["capability"].strip()
+        for col in columns:
+            assert row[col] in allowed
+            assert row[col + "_note"].strip()
+    assert any(row["cairn"] == "no" for row in landscape["matrix"])
+
+    proof = landscape["proof"]
+    presets = data["verifier"]["presets"]
+    assert proof["verifier_presets"] == len(presets) == 5
+    assert proof["verifier_grounded"] == sum(1 for p in presets if p["expected_ok"])
+    assert proof["verifier_accepted"] == proof["verifier_grounded"]
+    assert proof["verifier_tampered"] == sum(
+        1 for p in presets if not p["expected_ok"]
+    )
+    assert proof["verifier_rejected"] == proof["verifier_tampered"]
+    assert proof["verifier_errors"] == sum(
+        len(p["expected_errors"]) for p in presets
+    )
+    totals = data["benchmark"]["totals"]
+    assert proof["replay_passed"] == totals["passed"]
+    assert proof["replay_cases"] == totals["cases"]
+    assert proof["memory_revalidated"] == 1
+    assert proof["memory_stale_rejected"] == 1
+
+
 def test_generated_presets_match_python_verifier() -> None:
     data = _load_data()
     outputs = data["verifier"]["tool_outputs"]
@@ -169,6 +211,12 @@ def test_app_script_uses_existing_ids() -> None:
         "verdict",
         "benchmark",
         "scorecard-body",
+        "landscape",
+        "landscape-proof",
+        "landscape-head",
+        "landscape-body",
+        "landscape-note",
+        "landscape-peers",
         "memory-approved",
         "security",
     ):

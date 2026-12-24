@@ -5,7 +5,7 @@
 [![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-173-brightgreen)
+![Tests](https://img.shields.io/badge/tests-174-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-3%2F3-success)
 
 > **Core invariant:** no claim without a quote, no memory without a grounded report, no causal claim without a change.
@@ -192,7 +192,8 @@ cairn triage --record /tmp/disk_full.json --repo .demo-repo \
 
 - **Live verifier workbench** — a browser mirror of `src/cairn/verify.py` runs on the actual tool outputs from the `disk_full` replay. Pick a grounded preset or one of four tampered reports (paraphrased quote, fabricated commit, wrong symbol, uncited memory), edit the fields and watch the verdict change. Python `verify.py` remains the enforcement point; `tests/test_ui.py` checks that both produce identical errors on every preset.
 - **Evidence strip, scorecard and memory ledger** — quotes are highlighted inside the exact tool output they came from; benchmark totals are computed from `evals/runner.py`; the approved note is written from the replay report with an approver, report SHA-256 and git revalidation, alongside a deliberately stale commit rejection and ranked prior-note retrieval.
-- **Why Cairn** — a concise explanation of the missing layer: execution platforms isolate compute, while Cairn grounds every claim in the tool transcript and keeps approval-gated, revalidatable incident memory.
+- **Why Cairn** - a concise explanation of the missing layer: execution platforms isolate compute, while Cairn grounds every claim in the tool transcript and keeps approval-gated, revalidatable incident memory.
+- **Competitive benchmark** - a capability matrix against hosted AI SRE platforms (incident.io Investigations, Resolve.ai, Traversal, Rootly Atlas, NeuBird) and the open-source HolmesGPT agent, based on their public pages reviewed 2026-12-24. It states plainly where Cairn is `no` (live integrations, alerting, autonomous remediation), labels every cell as a public claim rather than a hands-on test, and pairs the matrix with proof counts derived from the verifier presets, replay scorecard and memory ledger. Sources and findings are recorded in [`docs/AUDIT.md`](docs/AUDIT.md#competitive-benchmark).
 
 ```bash
 python -m http.server 8000 -d ui    # then open http://127.0.0.1:8000/
