@@ -1,0 +1,45 @@
+# Cairn
+
+> Grounded incident investigation for git-backed services. Every claim quotes a tool result, memory only comes from an approved grounded report, and causal claims name a real commit/path/symbol.
+
+Cairn is a small, dependency-light Python harness (only `pydantic` at runtime) with a CLI (`cairn triage / remember / memory / forget / bench`) and a read-only tool layer over telemetry and git history. Start with the README; it contains the quickstart, offline replay demo, grounding contract, memory rules and benchmark honesty note.
+
+## Core invariant
+
+No claim without a quote, no memory without a grounded report, no causal claim without a change.
+
+## Quick links
+
+- [README.md](https://github.com/mahekmee/triage-agent/blob/main/README.md): quickstart, CLI reference, configuration, security and scope
+- [SKILL.md](https://github.com/mahekmee/triage-agent/blob/main/SKILL.md): instructions for coding agents that want to install or use Cairn
+- [docs/ARCHITECTURE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/ARCHITECTURE.md): run flow, seams and invariants
+- [docs/AUDIT.md](https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md): plan matrix, security hardening, UI notes and audit of `usejog.com` / `forerunner.sh`
+- [ui/index.html](https://github.com/mahekmee/triage-agent/blob/main/ui/index.html): self-contained static demo (live verifier mirror, evidence highlights, benchmark scorecard, memory ledger, reference audit)
+- [SECURITY.md](https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md): threat model and reporting
+- [CONTRIBUTING.md](https://github.com/mahekmee/triage-agent/blob/main/CONTRIBUTING.md): development rules and change workflow
+- [CHANGELOG.md](https://github.com/mahekmee/triage-agent/blob/main/CHANGELOG.md): release history
+- [examples/github-actions/incident-triage.yml](https://github.com/mahekmee/triage-agent/blob/main/examples/github-actions/incident-triage.yml): example workflow for `incident` issues
+
+## Commands
+
+- `cairn triage <alert...>`: investigate one alert with read-only telemetry and git tools; requires a live provider or `--replay`
+- `cairn remember --report FILE --approved-by NAME`: write an approved, grounded `INC-NNN.md` record
+- `cairn memory [query...] [--verify] [--why]`: list, search, explain or revalidate incident memory
+- `cairn forget <id>`: delete one incident note and refresh the derived index
+- `cairn bench`: run the deterministic scorecard and eval gate
+
+## Verify offline
+
+```bash
+ruff check .
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -q
+python scripts/build_ui_data.py --check
+python evals/runner.py
+python scripts/verify.py
+```
+
+No network or API key is needed for tests, replay, the static UI data check or evals. `ui/data.js` is generated deterministically from real offline replay runs. The bundled cassettes are deterministic scripted benchmarks, not live-model recordings. `tests/test_ui.py` checks Python/Node verifier parity when `node` is installed (CI runs it); `tests/test_security.py` includes two symlink tests that require symlink privilege (Windows skips them, Linux CI runs them).
+
+## Static UI
+
+Open `ui/index.html` directly or run `python -m http.server 8000 -d ui`. The page has a strict CSP, no inline scripts/styles/handlers, no external fonts or requests, and renders all generated text with `textContent`. It is a demo mirror of the Python verifier, not a replacement for it.

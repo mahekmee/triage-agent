@@ -11,9 +11,12 @@ replaying them in CI is the standard way to keep agent tests fast and free.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import random
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -21,8 +24,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit
 
 from cairn.types import LLMResponse, Message, StopReason, ToolCall, ToolSpec, Usage
+
+MAX_CASSETTE_BYTES = 10 * 1024 * 1024
+MAX_CASSETTE_RESPONSES = 200
+MAX_PROVIDER_RESPONSE_BYTES = 4 * 1024 * 1024
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class Provider(Protocol):
@@ -119,10 +128,19 @@ class MockProvider:
 
     @classmethod
     def from_cassette(cls, path: str | Path, *, verify: bool = True) -> MockProvider:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        try:
+            info = Path(path).stat()
+            if info.st_size > MAX_CASSETTE_BYTES:
+                raise ValueError(
+                    f"cassette is larger than {MAX_CASSETTE_BYTES} bytes; refusing to load"
+                )
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise ValueError(f"cannot load cassette {path}: {exc}") from exc
+        responses = _validate_cassette(data, path)
         return cls(
-            [_response_from_dict(r) for r in data["responses"]],
-            request_hashes=[r.get("request_hash") for r in data["responses"]],
+            [_response_from_dict(r) for r in responses],
+            request_hashes=[r.get("request_hash") for r in responses],
             verify=verify,
             source=str(path),
         )
@@ -176,16 +194,68 @@ def final_response(text: str) -> LLMResponse:
     )
 
 
+def _validate_cassette(data: object, path: str | Path) -> list[dict]:
+    """Validate the cassette envelope strictly before trusting its contents."""
+    if not isinstance(data, dict) or not isinstance(data.get("responses"), list):
+        raise ValueError(f"invalid cassette {path}: expected an object with a responses list")
+    responses = data["responses"]
+    if len(responses) > MAX_CASSETTE_RESPONSES:
+        raise ValueError(
+            f"invalid cassette {path}: more than {MAX_CASSETTE_RESPONSES} responses"
+        )
+    for index, item in enumerate(responses):
+        if not isinstance(item, dict) or not isinstance(item.get("message"), dict):
+            raise ValueError(f"invalid cassette {path}: responses[{index}] has no message")
+        message = item["message"]
+        if message.get("role", "assistant") not in ("system", "user", "assistant", "tool"):
+            raise ValueError(f"invalid cassette {path}: responses[{index}] has a bad role")
+        content = message.get("content")
+        if content is not None and not isinstance(content, str):
+            raise ValueError(f"invalid cassette {path}: responses[{index}].content is not text")
+        calls = message.get("tool_calls", [])
+        if not isinstance(calls, list):
+            raise ValueError(
+                f"invalid cassette {path}: responses[{index}].tool_calls is not a list"
+            )
+        for call in calls:
+            if (
+                not isinstance(call, dict)
+                or not isinstance(call.get("id", ""), str)
+                or not isinstance(call.get("name", ""), str)
+                or not isinstance(call.get("arguments", {}), dict)
+            ):
+                raise ValueError(
+                    f"invalid cassette {path}: responses[{index}] has a malformed tool call"
+                )
+        usage = item.get("usage", {})
+        if not isinstance(usage, dict):
+            raise ValueError(f"invalid cassette {path}: responses[{index}].usage is not an object")
+        for key in ("input_tokens", "output_tokens", "cache_read_tokens"):
+            if key in usage and not isinstance(usage[key], int):
+                raise ValueError(
+                    f"invalid cassette {path}: responses[{index}].usage.{key} is not an int"
+                )
+    return responses
+
+
 def _response_from_dict(d: dict) -> LLMResponse:
     msg = d["message"]
+    usage = {
+        key: value
+        for key, value in (d.get("usage") or {}).items()
+        if key in ("input_tokens", "output_tokens", "cache_read_tokens")
+    }
+    stop = d.get("stop_reason", "end_turn")
+    if stop not in ("tool_use", "end_turn", "max_tokens"):
+        stop = "end_turn"
     return LLMResponse(
         message=Message(
             role=msg.get("role", "assistant"),
             content=msg.get("content"),
             tool_calls=[ToolCall(**c) for c in msg.get("tool_calls", [])],
         ),
-        stop_reason=d.get("stop_reason", "end_turn"),
-        usage=Usage(**d.get("usage", {})),
+        stop_reason=stop,
+        usage=Usage(**usage),
     )
 
 
@@ -281,7 +351,20 @@ class RecordingProvider:
             ],
         }
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        payload_text = json.dumps(payload, indent=2) + "\n"
+        handle, tmp_name = tempfile.mkstemp(
+            prefix=".cassette-", suffix=".tmp", dir=str(self._path.parent)
+        )
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(payload_text)
+            with contextlib.suppress(OSError):
+                os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, self._path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+            raise
         return self._path
 
 
@@ -420,12 +503,18 @@ class OpenAICompatibleProvider:
     Note the two format quirks vs Anthropic:
       * tool results are `role: "tool"` messages keyed by `tool_call_id`
       * `arguments` must be a JSON *string*, not an object
+
+    Hardening: https for remote endpoints (plain http only for loopback, or
+    with CAIRN_ALLOW_INSECURE_HTTP=1), no credentials in the URL, redirects
+    refused so the Authorization header cannot be forwarded to another host,
+    and a bounded response size and wall clock.
     """
 
     def __init__(self, base_url: str, model: str, api_key: str = "") -> None:
-        self._url = base_url.rstrip("/") + "/chat/completions"
+        self._url = _validate_base_url(base_url) + "/chat/completions"
         self._model = model
         self._api_key = api_key
+        self._opener = urllib.request.build_opener(_NoRedirect)
 
     def complete(
         self,
@@ -452,16 +541,84 @@ class OpenAICompatibleProvider:
         req = urllib.request.Request(
             self._url, data=json.dumps(body).encode(), headers=headers
         )
+        deadline = time.monotonic() + max(1.0, timeout_s)
         try:
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-                data = json.loads(resp.read())
+            with self._opener.open(req, timeout=timeout_s) as resp:
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    if time.monotonic() > deadline:
+                        raise ProviderError(f"timed out reading response from {self._url}")
+                    chunk = resp.read(64 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_PROVIDER_RESPONSE_BYTES:
+                        raise ProviderError(
+                            f"response from {self._url} exceeded "
+                            f"{MAX_PROVIDER_RESPONSE_BYTES} bytes"
+                        )
+                    chunks.append(chunk)
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode(errors="replace")[:300]
+            detail = exc.read(300).decode(errors="replace")
             raise ProviderError(f"HTTP {exc.code} from {self._url}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        except ProviderError:
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise ProviderError(f"request to {self._url} failed: {exc}") from exc
 
-        return _from_openai_response(data)
+        try:
+            data = json.loads(b"".join(chunks))
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+            raise ProviderError(f"invalid JSON response from {self._url}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ProviderError(f"unexpected response shape from {self._url}")
+        try:
+            return _from_openai_response(data)
+        except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
+            raise ProviderError(f"malformed response from {self._url}: {exc}") from exc
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so credentials are never replayed to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: PLR0913
+        raise ProviderError(
+            f"refusing HTTP {code} redirect from {req.full_url}: point CAIRN_BASE_URL "
+            "at the final endpoint"
+        )
+
+
+def _validate_base_url(base_url: str) -> str:
+    raw = (base_url or "").strip()
+    if not raw or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ProviderError("CAIRN_BASE_URL must not be empty or contain whitespace/control chars")
+    try:
+        parts = urlsplit(raw)
+        host = parts.hostname
+        parts.port  # noqa: B018 - validates the port number too
+    except ValueError as exc:
+        raise ProviderError(f"CAIRN_BASE_URL is not a valid URL: {exc}") from exc
+    if parts.scheme not in ("http", "https") or not host:
+        raise ProviderError(
+            "CAIRN_BASE_URL must be an http(s) URL with a host, e.g. "
+            "https://api.example.com/v1 or http://127.0.0.1:11434/v1"
+        )
+    if parts.username or parts.password:
+        raise ProviderError("CAIRN_BASE_URL must not contain credentials; use CAIRN_API_KEY")
+    if parts.query or parts.fragment:
+        raise ProviderError("CAIRN_BASE_URL must not contain a query string or fragment")
+    if parts.scheme == "http":
+        loopback = parts.hostname.lower() in LOOPBACK_HOSTS
+        allowed = os.environ.get("CAIRN_ALLOW_INSECURE_HTTP", "").strip().lower() in (
+            "1", "true", "yes",
+        )
+        if not loopback and not allowed:
+            raise ProviderError(
+                "refusing a plain http CAIRN_BASE_URL for a non-loopback host; use https "
+                "or set CAIRN_ALLOW_INSECURE_HTTP=1 for a trusted local network"
+            )
+    return raw.rstrip("/")
 
 
 def _to_openai_messages(messages: list[Message]) -> list[dict]:

@@ -5,7 +5,7 @@
     "origin": "deterministic scripted benchmark (not a live-model recording)",
     "model": "mock-model",
     "task": "Alert: ingest halted with write failures at 02:16. Investigate.",
-    "recorded_at": "2026-12-21T06:31:48+00:00",
+    "recorded_at": "2026-12-24T04:10:31+00:00",
     "turns": 6,
     "verifiable": true
   },
@@ -30,7 +30,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "b1bd12c6fd857bc653a71cbb6ecf0095f93ca789d5644bfa413708091289fafe"
+      "request_hash": "dd8ba27367170f98fd159eb5ff2aee25a45feff3f92a2d06d3f5b5889ed62b9f"
     },
     {
       "message": {
@@ -53,7 +53,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "9133b2ba8fabf5ae34e224f330d151e8432a5c10f00bb1959e846a8213700593"
+      "request_hash": "2d99338846ef8f496ee8e00f933056867c1b18cf8173a5b0866e5fba009c1e2e"
     },
     {
       "message": {
@@ -75,7 +75,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "61c6273775d7bd30ede2439324d74ec428bf2aba9029b8a0541a531a16dd1fcb"
+      "request_hash": "7aca6262ab5f70822f84b4909af82a70aaa65e0fa2bea8663c5082e9e820e266"
     },
     {
       "message": {
@@ -97,7 +97,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "23f5cbddb31631966e9f613dad70b8702c13c96bcc9b08ce8b579dd6b85c2166"
+      "request_hash": "e83156799b5bfff1ae12a6c2cba2c8a131ce78861a397a78206bef88306c0e3b"
     },
     {
       "message": {
@@ -120,7 +120,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "f965857a80658362d812d14d826b234143ab245e016fbab2861ea7ddf1c23188"
+      "request_hash": "25c60a557e108698b267b690c3ff6dceff614a0b4117dccdcb7eaeb41f2909ec"
     },
     {
       "message": {
@@ -134,7 +134,7 @@
         "output_tokens": 80,
         "cache_read_tokens": 0
       },
-      "request_hash": "c386edec0da254cf4fa96192ecb6d1b4afb51140d85d90f8441d433a57023e1e"
+      "request_hash": "c01dcbb22fb90e48046ff05486b41f046eb924973ce68a9fd4f8bfab3e7cf7de"
     }
   ]
 }

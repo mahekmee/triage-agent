@@ -14,7 +14,13 @@ Three rules this module enforces:
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import stat
+import subprocess
+import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -24,8 +30,101 @@ from typing import Any
 
 from cairn import codeintel
 from cairn.guardrails import PermissionDenied, Policy
-from cairn.telemetry import load_state
+from cairn.telemetry import TelemetrySource, build_source
 from cairn.types import ToolCall, ToolSpec
+
+MAX_READ_BYTES = 512 * 1024
+_SAFE_CMD_ENV_KEYS = (
+    "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
+    "TEMP", "TMP", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+)
+
+
+@dataclass
+class _BoundedResult:
+    stdout: str
+    stderr: str
+    returncode: int
+    truncated: bool = False
+    timed_out: bool = False
+
+
+def _cmd_env() -> dict[str, str]:
+    """Minimal environment for run_cmd: no inherited secrets or loader knobs."""
+    return {key: os.environ[key] for key in _SAFE_CMD_ENV_KEYS if key in os.environ}
+
+
+def _drain(stream, chunks: list[bytes], limit: int, state: dict[str, bool]) -> None:
+    try:
+        remaining = limit
+        while remaining > 0:
+            chunk = stream.read(min(8192, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        if remaining == 0:
+            extra = stream.read(1)
+            if extra:
+                state["truncated"] = True
+    except OSError:
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
+def _run_bounded(
+    argv: list[str], *, cwd: str, timeout: float, max_output: int
+) -> _BoundedResult:
+    """Run an allowlisted argv with a fixed cwd, scrubbed env, timeout and byte cap."""
+    proc = subprocess.Popen(  # noqa: S603 - argv list, no shell, policy-checked
+        argv,
+        cwd=cwd,
+        env=_cmd_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        shell=False,
+    )
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    state = {"truncated": False}
+    readers = [
+        threading.Thread(
+            target=_drain, args=(proc.stdout, out_chunks, max_output, state), daemon=True
+        ),
+        threading.Thread(
+            target=_drain, args=(proc.stderr, err_chunks, 8 * 1024, state), daemon=True
+        ),
+    ]
+    for reader in readers:
+        reader.start()
+    timed_out = False
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None:
+        if state["truncated"]:
+            proc.kill()
+            break
+        if time.monotonic() > deadline:
+            timed_out = True
+            proc.kill()
+            break
+        time.sleep(0.02)
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    for reader in readers:
+        reader.join(timeout=2)
+    return _BoundedResult(
+        stdout=b"".join(out_chunks)[:max_output].decode("utf-8", errors="replace"),
+        stderr=b"".join(err_chunks)[: 8 * 1024].decode("utf-8", errors="replace"),
+        returncode=proc.returncode if proc.returncode is not None else -1,
+        truncated=bool(state["truncated"]),
+        timed_out=timed_out,
+    )
 
 # --------------------------------------------------------------------------- #
 # Schemas — what the model is allowed to ask for
@@ -369,14 +468,24 @@ def truncate_result(text: str, max_chars: int) -> tuple[str, bool]:
 # --------------------------------------------------------------------------- #
 
 
-def build_registry(policy: Policy, fixture_path: str | Path | None = None) -> ToolRegistry:
-    """Wire implementations; `policy` enforces repo confinement at the point of use."""
+def build_registry(
+    policy: Policy,
+    fixture_path: str | Path | None = None,
+    source_dir: str | Path | None = None,
+    source: TelemetrySource | None = None,
+) -> ToolRegistry:
+    """Wire implementations; `policy` enforces repo confinement at the point of use.
+
+    Telemetry comes from an explicit `source`, or from `source_dir` (the
+    zero-dependency files connector), or else from the JSON fixture.
+    """
     reg = ToolRegistry(policy=policy)
+    telemetry = source if source is not None else build_source(fixture_path, source_dir)
 
     def query_logs(
         level: str | None = None, contains: str | None = None, limit: int = 50
     ) -> str:
-        lines = list(load_state(fixture_path).logs)
+        lines = list(telemetry.state().logs)
         if level:
             lines = [ln for ln in lines if f" {level.upper()} " in ln]
         if contains:
@@ -387,14 +496,14 @@ def build_registry(policy: Policy, fixture_path: str | Path | None = None) -> To
         return "\n".join(lines[-max(1, min(200, int(limit))) :][::-1])
 
     def list_deploys(limit: int = 10) -> str:
-        deploys = list(load_state(fixture_path).deploys)
+        deploys = list(telemetry.state().deploys)
         cap = max(1, min(50, int(limit)))
         return "\n".join(
             f"{d['ts']}  {d['version']}  {d.get('commit', '')}" for d in deploys[-cap:][::-1]
         ) or "no deploys recorded"
 
     def get_metric(name: str, samples: int = 20) -> str:
-        series = load_state(fixture_path).metrics.get(name)
+        series = telemetry.state().metrics.get(name)
         if not series:
             return f"unknown metric '{name}'"
         pts = series[-max(1, min(100, int(samples))) :]
@@ -404,9 +513,18 @@ def build_registry(policy: Policy, fixture_path: str | Path | None = None) -> To
 
     def read_file(path: str) -> str:
         target = policy.resolve_path(path)
-        if not target.is_file():
-            raise FileNotFoundError(f"no such file: {path}")
-        return target.read_text(encoding="utf-8", errors="replace")
+        try:
+            st = target.stat()
+        except OSError as exc:
+            raise FileNotFoundError(f"no such file: {path}") from exc
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionDenied(f"not a regular file: {path}")
+        with target.open("rb") as handle:
+            raw = handle.read(MAX_READ_BYTES + 1)
+        text = raw[:MAX_READ_BYTES].decode("utf-8", errors="replace")
+        if len(raw) > MAX_READ_BYTES:
+            text += f"\n[file truncated at {MAX_READ_BYTES} bytes]"
+        return text
 
     repo = policy.sandbox_root
     reg.register("query_logs", query_logs)
@@ -427,13 +545,15 @@ def build_registry(policy: Policy, fixture_path: str | Path | None = None) -> To
 
     def run_cmd(argv: list[str]) -> str:
         policy.check_command(argv)
-        import subprocess
-
-        proc = subprocess.run(  # noqa: S603 - argv form, no shell, allowlisted
-            argv, capture_output=True, text=True, timeout=5, shell=False
+        result = _run_bounded(
+            argv, cwd=str(policy.sandbox_root), timeout=5.0, max_output=64 * 1024
         )
-        out = (proc.stdout or "") + (proc.stderr or "")
-        return out.strip() or f"(no output, exit {proc.returncode})"
+        if result.timed_out:
+            raise TimeoutError(f"command timed out after 5s: {argv[0]}")
+        out = (result.stdout + result.stderr).strip()
+        if result.truncated:
+            out += "\n[command output truncated]"
+        return out or f"(no output, exit {result.returncode})"
 
     reg.register("run_cmd", run_cmd)
     return reg

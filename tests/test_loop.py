@@ -17,6 +17,8 @@ from cairn.providers import (
 )
 from cairn.types import Budget, LLMResponse
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def valid_report(**overrides) -> dict:
     data = {
@@ -209,6 +211,49 @@ def test_retry_backoff_recovers(settings: Settings, monkeypatch) -> None:
     result = run("Investigate.", provider=FlakyWithTools(), settings=settings)
     assert result.status == "ok"
     assert result.budget is not None and result.budget.steps_used == 3
+
+
+def test_source_dir_settings_drive_telemetry_tools(repo_root: Path, tmp_path: Path) -> None:
+    source = tmp_path / "telemetry"
+    source.mkdir()
+    (source / "logs.txt").write_text(
+        "2026-10-17T14:05:00Z ERROR custom files source marker\n", encoding="utf-8"
+    )
+    (source / "metrics.json").write_text(
+        '{"error_rate_pct": [["14:05", 35.0]]}', encoding="utf-8"
+    )
+    settings = Settings(
+        provider="mock",
+        model="mock-model",
+        repo_root=str(repo_root),
+        fixture_path=str(ROOT / "fixtures" / "telemetry" / "bad_deploy.json"),
+        source_dir=str(source),
+        memory_dir=str(tmp_path / "no-memory"),
+        allowed_tools=DEFAULT_TOOLS,
+    )
+    report = valid_report(
+        evidence=[
+            {
+                "source": "query_logs",
+                "detail": "custom marker line came from the files connector",
+                "quote": "custom files source marker",
+            },
+            {
+                "source": "get_metric",
+                "detail": "error_rate_pct reached 35.0",
+                "quote": "14:05  35.0",
+            },
+        ]
+    )
+    provider = MockProvider(
+        [
+            tool_call_response("query_logs", {"level": "ERROR"}, "c1"),
+            tool_call_response("get_metric", {"name": "error_rate_pct"}, "c2"),
+            final_response(json.dumps(report)),
+        ]
+    )
+    result = run("Investigate.", provider=provider, settings=settings)
+    assert result.status == "ok", result.reason
 
 
 def test_trace_records_cost_and_tokens(settings: Settings) -> None:

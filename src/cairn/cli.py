@@ -3,7 +3,8 @@
     cairn triage "Alert: checkout error rate spiked to 35% at 14:05." --repo .
     cairn triage "..." --replay evals/cassettes/disk_full.json --format markdown
     cairn remember --report report.json --approved-by alice --repo .
-    cairn memory [query] [--verify]
+    cairn memory [query] [--verify] [--why]
+    cairn forget INC-001
     cairn bench
 """
 
@@ -20,6 +21,7 @@ from cairn.formatters import format_incident_report
 from cairn.loop import build_provider, run
 from cairn.memory import (
     MemoryError,
+    forget_incident,
     load_entries,
     retrieve,
     revalidate,
@@ -31,6 +33,15 @@ from cairn.types import Budget
 
 LIVE_PROVIDERS = {"anthropic", "openai-compatible", "openai_compatible", "openai", "ollama",
                   "omniroute", "lmstudio", "vllm"}
+MAX_ALERT_CHARS = 8000
+MAX_REPORT_BYTES = 1024 * 1024
+
+
+def _read_bounded_stdin(limit: int) -> str:
+    raw = sys.stdin.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"stdin is larger than {limit} characters")
+    return raw
 
 
 def _configure_stdout_for_markdown() -> None:
@@ -63,6 +74,8 @@ def _apply_overrides(settings: Settings, args: argparse.Namespace) -> Settings:
         settings.repo_root = args.repo
     if getattr(args, "fixture", None) is not None:
         settings.fixture_path = args.fixture or ""
+    if getattr(args, "source_dir", None) is not None:
+        settings.source_dir = args.source_dir or ""
     if getattr(args, "memory_dir", None):
         settings.memory_dir = args.memory_dir
     return settings
@@ -77,6 +90,8 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     task = " ".join(args.alert).strip()
     if not task:
         return _fail("triage needs an alert string")
+    if len(task) > MAX_ALERT_CHARS:
+        return _fail(f"alert is too long (max {MAX_ALERT_CHARS} characters)")
     settings = _apply_overrides(load_settings(), args)
     output_format = (args.format or ("markdown" if args.quiet else "json")).lower()
 
@@ -169,9 +184,20 @@ def _cmd_triage(args: argparse.Namespace) -> int:
 def _cmd_remember(args: argparse.Namespace) -> int:
     settings = _apply_overrides(load_settings(), args)
     try:
-        raw = sys.stdin.read() if args.report == "-" else Path(args.report).read_text("utf-8")
-    except OSError as exc:
+        if args.report == "-":
+            raw = _read_bounded_stdin(MAX_REPORT_BYTES)
+        else:
+            report_path = Path(args.report)
+            if report_path.stat().st_size > MAX_REPORT_BYTES:
+                return _fail(f"report file is larger than {MAX_REPORT_BYTES} bytes")
+            with report_path.open("rb") as handle:
+                raw = handle.read(MAX_REPORT_BYTES + 1).decode("utf-8")
+            if len(raw.encode("utf-8")) > MAX_REPORT_BYTES:
+                return _fail(f"report is larger than {MAX_REPORT_BYTES} bytes")
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         return _fail(f"cannot read report: {exc}")
+    if len(raw.encode("utf-8")) > MAX_REPORT_BYTES:
+        return _fail(f"report is larger than {MAX_REPORT_BYTES} bytes")
     try:
         report = IncidentReport.model_validate_json(raw)
     except ValueError as exc:
@@ -233,7 +259,8 @@ def _cmd_memory(args: argparse.Namespace) -> int:
         meta = entry.meta
         print(entry.name)
         header = "  ".join(
-            f"{key}={meta[key]}" for key in ("id", "date", "severity", "approved_by")
+            f"{key}={meta[key]}"
+            for key in ("id", "date", "severity", "approved_by", "approved_at")
             if meta.get(key)
         )
         if header:
@@ -244,11 +271,28 @@ def _cmd_memory(args: argparse.Namespace) -> int:
                 f"{meta.get('causal_path', '-')} {meta.get('causal_symbol', '-')}".rstrip()
             )
         print(f"  cause: {_root_cause_excerpt(entry.body)}")
+        if args.why:
+            detail = f"score={entry.score:g}"
+            if entry.matched:
+                detail += f" matched={','.join(entry.matched)}"
+            if entry.signature:
+                detail += f" signature={','.join(entry.signature)}"
+            print(f"  why: {detail}")
         if args.verify:
             ok, note = revalidate(entry.meta, Path(settings.repo_root).expanduser().resolve())
             all_ok = all_ok and ok
             print(f"  verify: {'ok' if ok else 'STALE'} — {note}")
     return 0 if all_ok else 1
+
+
+def _cmd_forget(args: argparse.Namespace) -> int:
+    settings = _apply_overrides(load_settings(), args)
+    try:
+        path = forget_incident(Path(settings.memory_dir).expanduser(), args.incident_id)
+    except MemoryError as exc:
+        return _fail(str(exc), code=1)
+    print(path)
+    return 0
 
 
 # --------------------------------------------------------------------------- #
@@ -283,6 +327,11 @@ def _parser() -> argparse.ArgumentParser:
     t.add_argument("alert", nargs="+", help="alert text")
     t.add_argument("--repo", help="repository under investigation (default CAIRN_REPO or .)")
     t.add_argument("--fixture", help="telemetry JSON fixture for this incident")
+    t.add_argument(
+        "--source-dir",
+        dest="source_dir",
+        help="directory of log/deploy/metric files (files connector; overrides --fixture)",
+    )
     t.add_argument("--memory-dir", dest="memory_dir", help="incident memory directory")
     t.add_argument("--format", choices=("json", "markdown"), default=None)
     t.add_argument("--quiet", action="store_true", help="print only the report")
@@ -304,7 +353,13 @@ def _parser() -> argparse.ArgumentParser:
     m.add_argument("--memory-dir", dest="memory_dir", help="incident memory directory")
     m.add_argument("--repo", help="repository used when verifying stored changes")
     m.add_argument("--verify", action="store_true", help="revalidate stored causal changes")
+    m.add_argument("--why", action="store_true", help="show retrieval score and matched terms")
     m.set_defaults(func=_cmd_memory)
+
+    f = sub.add_parser("forget", help="delete one incident note (memory correction)")
+    f.add_argument("incident_id", help="incident id, e.g. INC-001")
+    f.add_argument("--memory-dir", dest="memory_dir", help="incident memory directory")
+    f.set_defaults(func=_cmd_forget)
 
     b = sub.add_parser("bench", help="run the deterministic benchmark / eval gate")
     b.set_defaults(func=_cmd_bench)
@@ -313,7 +368,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(argv if argv is not None else sys.argv[1:])
-    verbs = {"triage", "remember", "memory", "bench", "-h", "--help"}
+    verbs = {"triage", "remember", "memory", "forget", "bench", "-h", "--help"}
     if not argv:
         _parser().print_help()
         return 2

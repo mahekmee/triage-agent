@@ -22,23 +22,32 @@ Severity = Literal["SEV1", "SEV2", "SEV3", "SEV4"]
 class Evidence(BaseModel):
     """One grounded observation: a tool actually called and a verbatim quote."""
 
-    source: str = Field(description="exact name of a tool you called")
+    source: str = Field(max_length=64, description="exact name of a tool you called")
     detail: str = Field(min_length=3, max_length=500, description="the specific observation")
     quote: str = Field(
         min_length=4,
+        max_length=4000,
         description="exact substring copied from that tool's result, no paraphrase",
     )
     ref: str | None = Field(
-        default=None, description="optional locator such as path:line or commit SHA"
+        default=None,
+        max_length=300,
+        description="optional locator such as path:line or commit SHA",
     )
 
 
 class CausalChange(BaseModel):
     """The repository change that caused the incident, when one is implicated."""
 
-    commit: str = Field(min_length=7, max_length=40, description="git commit SHA")
-    path: str | None = Field(default=None, description="changed file path")
-    symbol: str | None = Field(default=None, description="changed function/class/constant")
+    commit: str = Field(
+        min_length=7,
+        max_length=40,
+        description="git commit SHA (7-40 hex chars; checked by the verifier)",
+    )
+    path: str | None = Field(default=None, max_length=400, description="changed file path")
+    symbol: str | None = Field(
+        default=None, max_length=200, description="changed function/class/constant"
+    )
     summary: str | None = Field(default=None, max_length=300, description="what changed")
 
 
@@ -51,7 +60,7 @@ class IncidentReport(BaseModel):
         min_length=5, max_length=500, description="the single most likely cause, stated plainly"
     )
     confidence: float = Field(ge=0.0, le=1.0)
-    evidence: list[Evidence] = Field(min_length=1)
+    evidence: list[Evidence] = Field(min_length=1, max_length=50)
     suggested_fix: str = Field(min_length=5, max_length=500)
     causal_change: CausalChange | None = Field(
         default=None,
@@ -59,6 +68,7 @@ class IncidentReport(BaseModel):
     )
     past_context: str | None = Field(
         default=None,
+        max_length=2000,
         description="relevant prior incident filename and why it matches, or null",
     )
 
@@ -84,7 +94,7 @@ def parse_report(text: str) -> tuple[IncidentReport | None, str | None]:
     """Return (report, error). Exactly one is non-None."""
     try:
         raw = extract_json(text)
-    except (ValueError, json.JSONDecodeError) as exc:
+    except (ValueError, json.JSONDecodeError, RecursionError) as exc:
         return None, f"could not parse JSON: {exc}"
     try:
         return IncidentReport.model_validate(raw), None

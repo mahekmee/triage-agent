@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Cairn">
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="#0d1116" stroke="#2c2e32" stroke-width="2" stroke-dasharray="4 4"/>
+  <ellipse cx="32" cy="47" rx="19" ry="6.5" fill="#f5f0e7"/>
+  <ellipse cx="30.5" cy="36.5" rx="13.5" ry="5.8" fill="#f0fb29"/>
+  <ellipse cx="33" cy="26.5" rx="8.5" ry="5.2" fill="#f5f0e7"/>
+  <path d="M26 17.5c2.5-2.4 9.5-2.4 12 0" fill="none" stroke="#06aa63" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

@@ -5,7 +5,7 @@
     "origin": "deterministic scripted benchmark (not a live-model recording)",
     "model": "mock-model",
     "task": "Alert: checkout error rate spiked to 35% at 14:05. Investigate.",
-    "recorded_at": "2026-12-21T06:31:47+00:00",
+    "recorded_at": "2026-12-24T04:10:30+00:00",
     "turns": 6,
     "verifiable": true
   },
@@ -30,7 +30,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "d98a13b5ba607bd61af858f056412b794b95de63ed0bc0653d65e80838ce4429"
+      "request_hash": "2cb86fb0fff29f29b70a48437344b48f7b6313bf5b878c00fc2c6fbf4ee37891"
     },
     {
       "message": {
@@ -53,7 +53,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "541483a4f76cca9f38de70728df6e69b9ce7ccf91ee93be61a0a244842165c3d"
+      "request_hash": "527c07c5be07e060c3ffc8cd48027bba1adcf794a05f96029166b5f359d517cc"
     },
     {
       "message": {
@@ -75,7 +75,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "ba4b9c8715fdeef4ae59bba7165b7ba7ede6be4fe76dfe467ba4fd21a08f5118"
+      "request_hash": "17afe51cf275af0e5f1e633e8068b117ffbf6eb579f2d31b847188918b1dff8f"
     },
     {
       "message": {
@@ -97,7 +97,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "e63c3b52aa68d43f7e4e8a0814b3343f7945c6963d7342d0008c74e051a583d7"
+      "request_hash": "38a6aacf7617f7547980b8a20663d493d8021af2ed5750aafffb2b8674c71482"
     },
     {
       "message": {
@@ -120,7 +120,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "369992fef9ec34cc6f86fdbe10482121d2dc07728b4f9337fb7766c23d0fba95"
+      "request_hash": "ea7b16597e06a2782d51d936c60ce6ebcd866f1d9c27e2052f7293c917c77feb"
     },
     {
       "message": {
@@ -134,7 +134,7 @@
         "output_tokens": 80,
         "cache_read_tokens": 0
       },
-      "request_hash": "13d8c8868ef581b5fa07c56b93b12be9c74150bb946ca40bdce90f51dd489109"
+      "request_hash": "f192746d21345bb3695df327e019f4a32679e73a150f29128110fc6505c6123b"
     }
   ]
 }

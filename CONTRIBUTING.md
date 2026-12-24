@@ -23,12 +23,13 @@ No API key is required for the test suite, linter or eval gate: they run offline
 ## Verify before you push
 
 ```bash
-ruff check .              # lint
+ruff check .
 pytest -q                 # unit, behavioral, CLI and eval tests
 python evals/runner.py    # readable eval gate, must be 3/3
+python scripts/verify.py  # runs all three offline from a clean environment
 ```
 
-CI enforces lint, tests and the eval gate. If an unrelated ambient pytest plugin causes collection errors locally, isolate the environment with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -q`.
+The same checks run in CI on Python 3.11 and 3.12. If an unrelated ambient pytest plugin causes collection errors locally, isolate the environment with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -q` (or let `scripts/verify.py` handle it).
 
 ## The rules that matter
 

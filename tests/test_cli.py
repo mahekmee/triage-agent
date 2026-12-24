@@ -152,6 +152,61 @@ def test_remember_writes_note_and_memory_verify_detects_tampering(
     assert "STALE" in capsys.readouterr().out
 
 
+def test_memory_why_and_forget(
+    tmp_path: Path, repo_root: Path, repo_shas: dict[str, str], capsys
+) -> None:
+    report = _write_report(tmp_path, _report(repo_shas["disk_full"]))
+    memory = tmp_path / "memory"
+    code = main(
+        [
+            "remember",
+            "--report",
+            str(report),
+            "--approved-by",
+            "alice",
+            "--repo",
+            str(repo_root),
+            "--memory-dir",
+            str(memory),
+        ]
+    )
+    assert code == 0, capsys.readouterr().err
+    text = (memory / "INC-001.md").read_text(encoding="utf-8")
+    assert "approved_at: " in text
+    assert "report_sha256: " in text
+    assert "signature: " in text
+    assert (memory / "index.jsonl").is_file()
+
+    code = main(
+        [
+            "memory",
+            "ingest",
+            "disk",
+            "logrotate",
+            "--why",
+            "--memory-dir",
+            str(memory),
+            "--repo",
+            str(repo_root),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "INC-001.md" in out
+    assert "why: score=" in out
+    assert "matched=" in out
+
+    code = main(["forget", "INC-001", "--memory-dir", str(memory)])
+    assert code == 0
+    assert capsys.readouterr().out.strip() == str(memory / "INC-001.md")
+    assert not (memory / "INC-001.md").exists()
+    assert (memory / "index.jsonl").read_text(encoding="utf-8") == ""
+
+    code = main(["forget", "INC-001", "--memory-dir", str(memory)])
+    assert code == 1
+    assert "no such incident note" in capsys.readouterr().err
+
+
 def test_remember_refuses_blameful_content(
     tmp_path: Path, repo_root: Path, repo_shas: dict[str, str], capsys
 ) -> None:
