@@ -259,8 +259,10 @@ Browser checks performed during this audit (headless Edge/Chromium):
 Deployment: `.github/workflows/pages.yml` checks data freshness and deploys `ui/`
 to GitHub Pages on pushes to `main` (or manual dispatch). Enable **Settings →
 Pages → Build and deployment → GitHub Actions** once on the repository. The
-workflow does not run from an unmerged branch, so PR #1 remains unmerged unless
-the maintainer chooses otherwise.
+workflow does not run from an unmerged branch. PR #1 was merged on 2026-12-23
+(`882e225`, containing the rename/code-intelligence commit `f263236`); the
+follow-up commits in this audit (`032d05b`, `b525d80`) are carried by PR #2 and
+left open and unmerged for maintainer review.
 
 ---
 
@@ -312,4 +314,6 @@ Benchmark scorecard (deterministic scripted cassettes):
 5. **UI/Python verifier parity is test-enforced, not shared code.** The Python
    verifier is authoritative; the JS mirror is demo-only. The parity test fails
    if preset error text or ordering diverges.
-6. **PR #1 remains open and unmerged** for maintainer review, as requested.
+6. **PR #2 remains open and unmerged** for maintainer review. PR #1 had already
+   been merged on 2026-12-23 (`882e225`, head `f263236`) before this pass; the
+   two later commits were pushed to `feat/cairn-v0.2` and are proposed in PR #2.
