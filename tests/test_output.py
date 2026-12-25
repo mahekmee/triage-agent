@@ -90,6 +90,33 @@ def test_accepts_causal_change_and_rejects_missing_commit() -> None:
     assert err is not None and "commit" in err
 
 
+def test_accepts_optional_uncertainties_and_defaults_to_empty() -> None:
+    report, err = parse_report(json.dumps(VALID))
+    assert err is None and report is not None
+    assert report.uncertainties == []
+
+    open_questions = [
+        "Only the failed job log was inspected; other jobs were not checked.",
+        "Runner disk metrics were not available in the normalized log excerpt.",
+    ]
+    report, err = parse_report(json.dumps({**VALID, "uncertainties": open_questions}))
+    assert err is None and report is not None
+    assert report.uncertainties == open_questions
+
+
+def test_rejects_malformed_or_unbounded_uncertainties() -> None:
+    too_many = [f"open question number {i}" for i in range(11)]
+    for bad in (
+        {"uncertainties": too_many},
+        {"uncertainties": ["no"]},
+        {"uncertainties": ["x" * 401]},
+        {"uncertainties": "nothing was checked"},
+    ):
+        report, err = parse_report(json.dumps({**VALID, **bad}))
+        assert report is None, bad
+        assert err is not None and "uncertainties" in err
+
+
 def test_retry_message_contains_error_and_required_shape() -> None:
     msg = retry_message("evidence.0.quote: missing")
     assert "evidence.0.quote: missing" in msg

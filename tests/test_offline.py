@@ -21,8 +21,18 @@ def test_eval_runner_runs_without_network(monkeypatch) -> None:
     from evals.runner import run_all
 
     scores = run_all()
-    assert len(scores) == 3
+    assert len(scores) == 4
     assert all(score.passed for score in scores)
+
+
+def test_demo_runs_without_network(monkeypatch, tmp_path: Path) -> None:
+    _block_network(monkeypatch)
+    from cairn.cli import main
+
+    repo = tmp_path / "demo-repo"
+    code = main(["demo", "--repo", str(repo), "--quiet", "--format", "json"])
+    assert code == 0
+    assert (repo / ".git").is_dir()
 
 
 def test_replay_triage_runs_without_network(

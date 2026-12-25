@@ -51,6 +51,12 @@ def format_incident_report(report_json: dict) -> str:
             for quote_line in quote.splitlines():
                 lines.append(f"  > {quote_line}")
 
+    uncertainties = [str(item).strip() for item in report_json.get("uncertainties") or []]
+    uncertainties = [item for item in uncertainties if item]
+    if uncertainties:
+        lines += ["", "**Uncertainties**"]
+        lines.extend(f"- {item}" for item in uncertainties)
+
     lines += [
         "",
         "**Proposed Action**",

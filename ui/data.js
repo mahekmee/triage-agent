@@ -47,16 +47,31 @@ window.CAIRN_DATA = {
         "status": "ok",
         "steps": 6,
         "task": "Alert: ingest halted with write failures at 02:16. Investigate."
+      },
+      {
+        "cost_usd": 0.0,
+        "expect_memory_cited": false,
+        "expected_causal_path": "src/ingest/config.py",
+        "expected_causal_symbol": "LOG_DIR",
+        "input_tokens": 700,
+        "memory_ok": true,
+        "name": "ci_test_failure",
+        "notes": [],
+        "output_tokens": 180,
+        "passed": true,
+        "status": "ok",
+        "steps": 6,
+        "task": "GitHub Actions workflow `ci` failed in job `test (3.12)` at step `Run pytest -q`. Investigate the likely cause and correlate it with recent changes."
       }
     ],
     "honesty_note": "Committed cassettes are deterministic scripted benchmarks against a freshly built demo repository, not recordings of a live model.",
     "totals": {
-      "cases": 3,
+      "cases": 4,
       "cost_usd": 0.0,
-      "input_tokens": 2100,
-      "memory_ok": 3,
-      "output_tokens": 540,
-      "passed": 3
+      "input_tokens": 2800,
+      "memory_ok": 4,
+      "output_tokens": 720,
+      "passed": 4
     }
   },
   "landscape": {
@@ -181,8 +196,8 @@ window.CAIRN_DATA = {
     "proof": {
       "memory_revalidated": 1,
       "memory_stale_rejected": 1,
-      "replay_cases": 3,
-      "replay_passed": 3,
+      "replay_cases": 4,
+      "replay_passed": 4,
       "verifier_accepted": 1,
       "verifier_errors": 5,
       "verifier_grounded": 1,
@@ -203,7 +218,7 @@ window.CAIRN_DATA = {
       "id": "INC-001",
       "index_rows": 1,
       "name": "INC-001.md",
-      "report_sha256": "dd41e9f55a5975670f8c50c06273ae3a4b177d45a94aec742eeb7cffb892d292",
+      "report_sha256": "0233729c95fc9356c5d43351a1889f43062c4735b24f0a6358677c1a00e112f3",
       "revalidation": {
         "note": "causal change 4fd97a5 verified",
         "ok": true
@@ -211,7 +226,6 @@ window.CAIRN_DATA = {
       "severity": "SEV2",
       "signature": [
         "failure:disk_space",
-        "metric:disk_pct",
         "path:src/ingest/config.py",
         "service:ingest",
         "symbol:LOG_DIR"
@@ -221,8 +235,8 @@ window.CAIRN_DATA = {
       {
         "has_causal_change": false,
         "matched": [
-          "failures",
-          "write"
+          "cause",
+          "failed"
         ],
         "name": "incident-2026-11-03-disk_full.md",
         "score": 2.0
@@ -243,27 +257,27 @@ window.CAIRN_DATA = {
     "version": "0.2.0"
   },
   "showcase": {
-    "case": "disk_full",
+    "case": "ci_test_failure",
     "cost_usd": 0.0,
     "evidence_checks": [
       {
-        "detail": "ingest segment write failed with no space left on device",
+        "detail": "the failing test ended with OSError ENOSPC",
+        "excerpt": "2026-10-17T02:16:05Z FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device\n2026-10-17T02:15:58Z tests/test_ingest.py::test_write_segment FAILED",
+        "highlight_length": 93,
+        "highlight_start": 21,
+        "quote": "FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device",
+        "ref": null,
+        "source": "query_logs",
+        "verified": true
+      },
+      {
+        "detail": "segment write failed with no space left on device",
         "excerpt": "2026-10-17T02:18:12Z ERROR failed to write /data/wal/0007.wal: no space left on device\n2026-10-17T02:16:40Z ERROR ingest halted: write failure\n2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
         "highlight_length": 93,
         "highlight_start": 143,
         "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
         "ref": null,
         "source": "query_logs",
-        "verified": true
-      },
-      {
-        "detail": "disk_pct climbed from 88.0 to 99.6",
-        "excerpt": "disk_pct (last 4 samples):\n  02:10  88.0\n  02:14  95.2\n  02:16  99.4\n  02:18  99.6",
-        "highlight_length": 11,
-        "highlight_start": 71,
-        "quote": "02:18  99.6",
-        "ref": null,
-        "source": "get_metric",
         "verified": true
       },
       {
@@ -275,6 +289,16 @@ window.CAIRN_DATA = {
         "ref": "src/ingest/config.py:6",
         "source": "show_change",
         "verified": true
+      },
+      {
+        "detail": "ops/logrotate.conf still only rotates logs under the old path",
+        "excerpt": "/var/log/ingest/*.log {\n    daily\n    rotate 7\n    compress\n    missingok\n    notifempty\n}\n",
+        "highlight_length": 23,
+        "highlight_start": 0,
+        "quote": "/var/log/ingest/*.log {",
+        "ref": null,
+        "source": "read_file",
+        "verified": true
       }
     ],
     "grounded": true,
@@ -285,39 +309,49 @@ window.CAIRN_DATA = {
       "causal_change": {
         "commit": "4fd97a5d6db7508393d68da8b9da757e7249acf5",
         "path": "src/ingest/config.py",
-        "summary": "LOG_DIR moved under /data without updating the logrotate path.",
+        "summary": "LOG_DIR moved under /data without updating ops/logrotate.conf.",
         "symbol": "LOG_DIR"
       },
-      "confidence": 0.9,
+      "confidence": 0.88,
       "evidence": [
         {
-          "detail": "ingest segment write failed with no space left on device",
-          "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
+          "detail": "the failing test ended with OSError ENOSPC",
+          "quote": "FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device",
           "ref": null,
           "source": "query_logs"
         },
         {
-          "detail": "disk_pct climbed from 88.0 to 99.6",
-          "quote": "02:18  99.6",
+          "detail": "segment write failed with no space left on device",
+          "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
           "ref": null,
-          "source": "get_metric"
+          "source": "query_logs"
         },
         {
           "detail": "LOG_DIR moved from /var/log/ingest to /data/ingest/logs",
           "quote": "+LOG_DIR = \"/data/ingest/logs\"",
           "ref": "src/ingest/config.py:6",
           "source": "show_change"
+        },
+        {
+          "detail": "ops/logrotate.conf still only rotates logs under the old path",
+          "quote": "/var/log/ingest/*.log {",
+          "ref": null,
+          "source": "read_file"
         }
       ],
-      "past_context": "incident-2026-11-03-disk_full.md: the prior disk-full was caused by log rotation not covering the service's log path.",
-      "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.",
+      "past_context": null,
+      "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old ingest logs stayed on /data while logrotate only covered /var/log/ingest; the volume filled and the test segment write failed with ENOSPC.",
       "severity": "SEV2",
-      "suggested_fix": "Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.",
-      "summary": "Ingest halted at 02:16 after /data reached 99.6% and segment writes failed."
+      "suggested_fix": "Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit 4fd97a5), clear the stale archives from the runner, and rerun the `ci` workflow.",
+      "summary": "The `test (3.12)` job failed in `test_write_segment` because the runner ran out of disk space while writing a segment.",
+      "uncertainties": [
+        "Only the failed `test (3.12)` job log was provided; other jobs and runners in the workflow were not checked.",
+        "The fixture is a normalised job-log excerpt, so earlier build steps and raw runner disk metrics were not available."
+      ]
     },
     "status": "ok",
     "steps": 6,
-    "task": "Alert: ingest halted with write failures at 02:16. Investigate.",
+    "task": "GitHub Actions workflow `ci` failed in job `test (3.12)` at step `Run pytest -q`. Investigate the likely cause and correlate it with recent changes.",
     "tool_calls": 5
   },
   "verifier": {
@@ -335,41 +369,51 @@ window.CAIRN_DATA = {
           "causal_change": {
             "commit": "4fd97a5d6db7508393d68da8b9da757e7249acf5",
             "path": "src/ingest/config.py",
-            "summary": "LOG_DIR moved under /data without updating the logrotate path.",
+            "summary": "LOG_DIR moved under /data without updating ops/logrotate.conf.",
             "symbol": "LOG_DIR"
           },
-          "confidence": 0.9,
+          "confidence": 0.88,
           "evidence": [
             {
-              "detail": "ingest segment write failed with no space left on device",
-              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
+              "detail": "the failing test ended with OSError ENOSPC",
+              "quote": "FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device",
               "ref": null,
               "source": "query_logs"
             },
             {
-              "detail": "disk_pct climbed from 88.0 to 99.6",
-              "quote": "02:18  99.6",
+              "detail": "segment write failed with no space left on device",
+              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
               "ref": null,
-              "source": "get_metric"
+              "source": "query_logs"
             },
             {
               "detail": "LOG_DIR moved from /var/log/ingest to /data/ingest/logs",
               "quote": "+LOG_DIR = \"/data/ingest/logs\"",
               "ref": "src/ingest/config.py:6",
               "source": "show_change"
+            },
+            {
+              "detail": "ops/logrotate.conf still only rotates logs under the old path",
+              "quote": "/var/log/ingest/*.log {",
+              "ref": null,
+              "source": "read_file"
             }
           ],
-          "past_context": "incident-2026-11-03-disk_full.md: the prior disk-full was caused by log rotation not covering the service's log path.",
-          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.",
+          "past_context": null,
+          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old ingest logs stayed on /data while logrotate only covered /var/log/ingest; the volume filled and the test segment write failed with ENOSPC.",
           "severity": "SEV2",
-          "suggested_fix": "Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.",
-          "summary": "Ingest halted at 02:16 after /data reached 99.6% and segment writes failed."
+          "suggested_fix": "Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit 4fd97a5), clear the stale archives from the runner, and rerun the `ci` workflow.",
+          "summary": "The `test (3.12)` job failed in `test_write_segment` because the runner ran out of disk space while writing a segment.",
+          "uncertainties": [
+            "Only the failed `test (3.12)` job log was provided; other jobs and runners in the workflow were not checked.",
+            "The fixture is a normalised job-log excerpt, so earlier build steps and raw runner disk metrics were not available."
+          ]
         }
       },
       {
         "blurb": "A plausible paraphrase was appended to a real log quote.",
         "expected_errors": [
-          "evidence[0].quote is not a verbatim substring of any query_logs result: '2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: ...'. Copy an exact snippet from the tool output in the conversation."
+          "evidence[0].quote is not a verbatim substring of any query_logs result: 'FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] ...'. Copy an exact snippet from the tool output in the conversation."
         ],
         "expected_ok": false,
         "id": "tampered_quote",
@@ -378,35 +422,45 @@ window.CAIRN_DATA = {
           "causal_change": {
             "commit": "4fd97a5d6db7508393d68da8b9da757e7249acf5",
             "path": "src/ingest/config.py",
-            "summary": "LOG_DIR moved under /data without updating the logrotate path.",
+            "summary": "LOG_DIR moved under /data without updating ops/logrotate.conf.",
             "symbol": "LOG_DIR"
           },
-          "confidence": 0.9,
+          "confidence": 0.88,
           "evidence": [
             {
-              "detail": "ingest segment write failed with no space left on device",
-              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device [paraphrased]",
+              "detail": "the failing test ended with OSError ENOSPC",
+              "quote": "FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device [paraphrased]",
               "ref": null,
               "source": "query_logs"
             },
             {
-              "detail": "disk_pct climbed from 88.0 to 99.6",
-              "quote": "02:18  99.6",
+              "detail": "segment write failed with no space left on device",
+              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
               "ref": null,
-              "source": "get_metric"
+              "source": "query_logs"
             },
             {
               "detail": "LOG_DIR moved from /var/log/ingest to /data/ingest/logs",
               "quote": "+LOG_DIR = \"/data/ingest/logs\"",
               "ref": "src/ingest/config.py:6",
               "source": "show_change"
+            },
+            {
+              "detail": "ops/logrotate.conf still only rotates logs under the old path",
+              "quote": "/var/log/ingest/*.log {",
+              "ref": null,
+              "source": "read_file"
             }
           ],
-          "past_context": "incident-2026-11-03-disk_full.md: the prior disk-full was caused by log rotation not covering the service's log path.",
-          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.",
+          "past_context": null,
+          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old ingest logs stayed on /data while logrotate only covered /var/log/ingest; the volume filled and the test segment write failed with ENOSPC.",
           "severity": "SEV2",
-          "suggested_fix": "Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.",
-          "summary": "Ingest halted at 02:16 after /data reached 99.6% and segment writes failed."
+          "suggested_fix": "Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit 4fd97a5), clear the stale archives from the runner, and rerun the `ci` workflow.",
+          "summary": "The `test (3.12)` job failed in `test_write_segment` because the runner ran out of disk space while writing a segment.",
+          "uncertainties": [
+            "Only the failed `test (3.12)` job log was provided; other jobs and runners in the workflow were not checked.",
+            "The fixture is a normalised job-log excerpt, so earlier build steps and raw runner disk metrics were not available."
+          ]
         }
       },
       {
@@ -422,35 +476,45 @@ window.CAIRN_DATA = {
           "causal_change": {
             "commit": "0000000",
             "path": "src/ingest/config.py",
-            "summary": "LOG_DIR moved under /data without updating the logrotate path.",
+            "summary": "LOG_DIR moved under /data without updating ops/logrotate.conf.",
             "symbol": "LOG_DIR"
           },
-          "confidence": 0.9,
+          "confidence": 0.88,
           "evidence": [
             {
-              "detail": "ingest segment write failed with no space left on device",
-              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
+              "detail": "the failing test ended with OSError ENOSPC",
+              "quote": "FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device",
               "ref": null,
               "source": "query_logs"
             },
             {
-              "detail": "disk_pct climbed from 88.0 to 99.6",
-              "quote": "02:18  99.6",
+              "detail": "segment write failed with no space left on device",
+              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
               "ref": null,
-              "source": "get_metric"
+              "source": "query_logs"
             },
             {
               "detail": "LOG_DIR moved from /var/log/ingest to /data/ingest/logs",
               "quote": "+LOG_DIR = \"/data/ingest/logs\"",
               "ref": "src/ingest/config.py:6",
               "source": "show_change"
+            },
+            {
+              "detail": "ops/logrotate.conf still only rotates logs under the old path",
+              "quote": "/var/log/ingest/*.log {",
+              "ref": null,
+              "source": "read_file"
             }
           ],
-          "past_context": "incident-2026-11-03-disk_full.md: the prior disk-full was caused by log rotation not covering the service's log path.",
-          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.",
+          "past_context": null,
+          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old ingest logs stayed on /data while logrotate only covered /var/log/ingest; the volume filled and the test segment write failed with ENOSPC.",
           "severity": "SEV2",
-          "suggested_fix": "Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.",
-          "summary": "Ingest halted at 02:16 after /data reached 99.6% and segment writes failed."
+          "suggested_fix": "Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit 4fd97a5), clear the stale archives from the runner, and rerun the `ci` workflow.",
+          "summary": "The `test (3.12)` job failed in `test_write_segment` because the runner ran out of disk space while writing a segment.",
+          "uncertainties": [
+            "Only the failed `test (3.12)` job log was provided; other jobs and runners in the workflow were not checked.",
+            "The fixture is a normalised job-log excerpt, so earlier build steps and raw runner disk metrics were not available."
+          ]
         }
       },
       {
@@ -465,35 +529,45 @@ window.CAIRN_DATA = {
           "causal_change": {
             "commit": "4fd97a5d6db7508393d68da8b9da757e7249acf5",
             "path": "src/ingest/config.py",
-            "summary": "LOG_DIR moved under /data without updating the logrotate path.",
+            "summary": "LOG_DIR moved under /data without updating ops/logrotate.conf.",
             "symbol": "LOG_DIR_SHADOW"
           },
-          "confidence": 0.9,
+          "confidence": 0.88,
           "evidence": [
             {
-              "detail": "ingest segment write failed with no space left on device",
-              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
+              "detail": "the failing test ended with OSError ENOSPC",
+              "quote": "FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device",
               "ref": null,
               "source": "query_logs"
             },
             {
-              "detail": "disk_pct climbed from 88.0 to 99.6",
-              "quote": "02:18  99.6",
+              "detail": "segment write failed with no space left on device",
+              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
               "ref": null,
-              "source": "get_metric"
+              "source": "query_logs"
             },
             {
               "detail": "LOG_DIR moved from /var/log/ingest to /data/ingest/logs",
               "quote": "+LOG_DIR = \"/data/ingest/logs\"",
               "ref": "src/ingest/config.py:6",
               "source": "show_change"
+            },
+            {
+              "detail": "ops/logrotate.conf still only rotates logs under the old path",
+              "quote": "/var/log/ingest/*.log {",
+              "ref": null,
+              "source": "read_file"
             }
           ],
-          "past_context": "incident-2026-11-03-disk_full.md: the prior disk-full was caused by log rotation not covering the service's log path.",
-          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.",
+          "past_context": null,
+          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old ingest logs stayed on /data while logrotate only covered /var/log/ingest; the volume filled and the test segment write failed with ENOSPC.",
           "severity": "SEV2",
-          "suggested_fix": "Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.",
-          "summary": "Ingest halted at 02:16 after /data reached 99.6% and segment writes failed."
+          "suggested_fix": "Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit 4fd97a5), clear the stale archives from the runner, and rerun the `ci` workflow.",
+          "summary": "The `test (3.12)` job failed in `test_write_segment` because the runner ran out of disk space while writing a segment.",
+          "uncertainties": [
+            "Only the failed `test (3.12)` job log was provided; other jobs and runners in the workflow were not checked.",
+            "The fixture is a normalised job-log excerpt, so earlier build steps and raw runner disk metrics were not available."
+          ]
         }
       },
       {
@@ -508,47 +582,55 @@ window.CAIRN_DATA = {
           "causal_change": {
             "commit": "4fd97a5d6db7508393d68da8b9da757e7249acf5",
             "path": "src/ingest/config.py",
-            "summary": "LOG_DIR moved under /data without updating the logrotate path.",
+            "summary": "LOG_DIR moved under /data without updating ops/logrotate.conf.",
             "symbol": "LOG_DIR"
           },
-          "confidence": 0.9,
+          "confidence": 0.88,
           "evidence": [
             {
-              "detail": "ingest segment write failed with no space left on device",
-              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
+              "detail": "the failing test ended with OSError ENOSPC",
+              "quote": "FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device",
               "ref": null,
               "source": "query_logs"
             },
             {
-              "detail": "disk_pct climbed from 88.0 to 99.6",
-              "quote": "02:18  99.6",
+              "detail": "segment write failed with no space left on device",
+              "quote": "2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
               "ref": null,
-              "source": "get_metric"
+              "source": "query_logs"
             },
             {
               "detail": "LOG_DIR moved from /var/log/ingest to /data/ingest/logs",
               "quote": "+LOG_DIR = \"/data/ingest/logs\"",
               "ref": "src/ingest/config.py:6",
               "source": "show_change"
+            },
+            {
+              "detail": "ops/logrotate.conf still only rotates logs under the old path",
+              "quote": "/var/log/ingest/*.log {",
+              "ref": null,
+              "source": "read_file"
             }
           ],
           "past_context": "incident-2099-01-01-ghost.md: a similar disk incident.",
-          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.",
+          "root_cause": "Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old ingest logs stayed on /data while logrotate only covered /var/log/ingest; the volume filled and the test segment write failed with ENOSPC.",
           "severity": "SEV2",
-          "suggested_fix": "Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.",
-          "summary": "Ingest halted at 02:16 after /data reached 99.6% and segment writes failed."
+          "suggested_fix": "Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit 4fd97a5), clear the stale archives from the runner, and rerun the `ci` workflow.",
+          "summary": "The `test (3.12)` job failed in `test_write_segment` because the runner ran out of disk space while writing a segment.",
+          "uncertainties": [
+            "Only the failed `test (3.12)` job log was provided; other jobs and runners in the workflow were not checked.",
+            "The fixture is a normalised job-log excerpt, so earlier build steps and raw runner disk metrics were not available."
+          ]
         }
       }
     ],
     "tool_outputs": {
-      "get_metric": [
-        "disk_pct (last 4 samples):\n  02:10  88.0\n  02:14  95.2\n  02:16  99.4\n  02:18  99.6"
-      ],
-      "list_deploys": [
-        "2026-10-15T14:00:00Z  v1.9.3  Move ingest logs under the data volume"
-      ],
       "query_logs": [
-        "2026-10-17T02:18:12Z ERROR failed to write /data/wal/0007.wal: no space left on device\n2026-10-17T02:16:40Z ERROR ingest halted: write failure\n2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device"
+        "2026-10-17T02:18:12Z ERROR failed to write /data/wal/0007.wal: no space left on device\n2026-10-17T02:16:40Z ERROR ingest halted: write failure\n2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device",
+        "2026-10-17T02:16:05Z FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device\n2026-10-17T02:15:58Z tests/test_ingest.py::test_write_segment FAILED"
+      ],
+      "read_file": [
+        "/var/log/ingest/*.log {\n    daily\n    rotate 7\n    compress\n    missingok\n    notifempty\n}\n"
       ],
       "recent_changes": [
         "commit 36a61634a10e793003315e56c23712bc71860919 2026-10-17T13:40:00Z Refactor payments client retry policy\n  src/payments/client.py\ncommit 8bd9e26223935dc3a10a0ab56f403e52260cc217 2026-10-17T07:40:00Z Use unbounded pending order scan\n  src/orders/repository.py\ncommit 4fd97a5d6db7508393d68da8b9da757e7249acf5 2026-10-15T13:20:00Z Move ingest logs under the data volume\n  src/ingest/config.py\ncommit c42a6dfeeb327111df94447b2516ce003da10344 2026-10-12T16:10:00Z Stabilize search index retry\n  src/search/index.py\ncommit 7b6c333b1bbf818c15791a7573935ef5283956ad 2026-10-08T11:30:00Z Add payments retry budget telemetry\n  src/payments/client.py\ncommit ed517164bb92e5b5774dea0e010751bb45ae4f28 2026-10-01T09:00:00Z Initial ingest and checkout services\n  README.md\n  ops/logrotate.conf\n  src/ingest/config.py\n  src/ingest/writer.py\n  src/orders/repository.py\n  src/payments/client.py\n  src/search/index.py"

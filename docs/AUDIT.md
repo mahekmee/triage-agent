@@ -50,7 +50,7 @@ standalone privacy & security page.
 | Retrieval-ranked memory | `src/cairn/memory.py::retrieve` | `tests/test_memory.py` retrieval/threshold/ranking cases |
 | `cairn memory` and `cairn bench` verbs | `src/cairn/cli.py` | `tests/test_cli.py`, `tests/test_runner.py`, eval gate |
 | Deterministic demo repository | `fixtures/demo_repo/build.py` | `fixtures/demo_repo` fixed SHAs, `scripts/build_cassettes.py`, evals |
-| Exact-localization eval scoring | `evals/runner.py` | `tests/test_evals.py`, gate `3/3` |
+| Exact-localization eval scoring | `evals/runner.py` | `tests/test_evals.py`, gate `4/4` |
 | Record/replay request hashes | `src/cairn/providers.py` (`canonical_request_hash`, `RecordingProvider`, `MockProvider`) | `tests/test_recording.py` (10 tests), `cassette_stale` tests |
 | OpenAI-compatible provider | `src/cairn/providers.py::OpenAICompatibleProvider` | `tests/test_providers.py`, security URL/redirect tests |
 | Live `--record` verification | `src/cairn/cli.py`, `loop.py`, `RecordingProvider` | `tests/test_recording.py`, `tests/test_harness_output.py::test_record_requires_a_live_provider` |
@@ -247,7 +247,7 @@ category-level hosted read explicit.
 ### Home benchmark, new sections and motion
 
 `#home-benchmark` sits after the hero and before the stats strip. Its four proof
-cards (`1/1` grounded accepted, `4/4` tampered rejected, `3/3` replay cases,
+cards (`1/1` grounded accepted, `4/4` tampered rejected, `4/4` replay cases,
 `1/1` memory revalidated) use the same `proofCardSpecs` data as `#landscape`, its
 proof reel lists the five measured facts (duplicated group `aria-hidden="true"`),
 and its six peer pills, gap line (rows with `cairn === "no"`), disclosure and
@@ -302,7 +302,7 @@ Browser checks performed during this audit (headless Edge/Chromium):
 - Home benchmark: 4 proof cards, 2 reel groups / 5 facts with the duplicate
   `aria-hidden="true"`, 6 peer pills, gap text and reviewed date present; reveal,
   pills, shimmer and reel animation states settle correctly; the reel runs in
-  view and pauses on focus. Stats count up to `3/3`, `4/4`, `6`, `MIT`.
+  view and pauses on focus. Stats count up to `4/4`, `4/4`, `6`, `MIT`.
 - Flow: 5 paths all `pathLength=1`; desktop paths route through the row gap
   (serpentine wrap) and mobile paths draw vertically in one column; stroke dash
   settles at `0`.
@@ -366,33 +366,38 @@ Run from the repository root on 2026-12-25:
 python scripts/build_ui_data.py --check   # ui/data.js is up to date
 ruff check .                              # All checks passed!
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q
-python evals/runner.py                    # PASSED 3/3 (100%), memory=3/3
+python evals/runner.py                    # PASSED 4/4 (100%), memory=4/4
 python scripts/verify.py                  # verify: 4/4 checks passed
 ```
 
-Test count: **188 tests** collected — **186 passed, 2 skipped** on the Windows
+Test count: **198 tests** collected — **196 passed, 2 skipped** on the Windows
 checkout (Python 3.12). The two skips are the symlink tests in
 `tests/test_security.py` that require symlink privilege; Linux CI (Python 3.11 and
-3.12) runs them. `tests/test_ui.py` ran all 17 tests (Node v24 available for the
-JavaScript parity and syntax checks), `tests/test_security.py` 23 (21 passed, 2
-skipped), `tests/test_memory.py` 20, `tests/test_cli.py` 6,
-`tests/test_verify.py` 12, `tests/test_loop.py` 14 and `tests/test_codeintel.py`
-12. `evals/test_evals.py` ran all 4. The browser checks in section 3 were
-performed separately with headless Edge/Chromium at 1440 px and 390 px.
+3.12) runs them. `tests/test_ui.py` (including the Node v24 verifier parity and
+syntax checks), `tests/test_security.py` and `tests/test_demo.py` passed along with
+the loop, verifier, memory, CLI, provider and code-intelligence suites;
+`evals/test_evals.py` ran all 4. The browser checks were performed separately
+with headless Edge at 1440 px and 390 px; they confirmed the three five-second
+answers above the fold, the four-step `#journey`, the 960×600 local GIF loading
+from the same origin, the `cairn demo` hero terminal, the replay showcase view,
+no console errors or external requests, no horizontal overflow, and reduced-motion
+flattening.
 
 Benchmark scorecard (deterministic scripted cassettes):
 
-- `bad_deploy`, `slow_query`, `disk_full`: status `ok`, 6 steps, 700 input / 180
-  output tokens each, $0.0000, memory precision `3/3`, gate `PASSED 3/3`.
-- The cassettes are scripted benchmarks against a real deterministic demo repo,
-  not live-model recordings. They still verify request hashes, tool behavior and
-  grounding end to end.
+- `bad_deploy`, `slow_query`, `disk_full`, `ci_test_failure`: status `ok`, 6
+  steps, 700 input / 180 output tokens each, $0.0000 (2800/720 total), memory
+  precision `4/4`, gate `PASSED 4/4`.
+- The cassettes, the `cairn demo` sample and its GIF are scripted benchmarks
+  against the deterministic demo repo and a synthetic job log, not live-model
+  recordings or real GitHub Actions runs. They still verify request hashes, tool
+  behavior and grounding end to end.
 
 ---
 
 ## 5. Residual risks and follow-ups
 
-1. **No live-model benchmark in CI.** The three-case scripted gate stabilizes
+1. **No live-model benchmark in CI.** The four-case scripted gate stabilizes
    prompts, tool schemas, telemetry, memory and grounding, but it is not an
    accuracy benchmark for a particular hosted model. Use `--record` on real
    alerts to extend the dataset before making broad model-performance claims.

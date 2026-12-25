@@ -32,6 +32,7 @@ for _p in (REPO / "src", REPO):
 from fixtures.demo_repo.build import build_demo_repo  # noqa: E402
 
 from cairn.config import DEFAULT_TOOLS, Settings  # noqa: E402
+from cairn.demo import CI_TASK  # noqa: E402
 from cairn.loop import run  # noqa: E402
 from cairn.providers import MockProvider  # noqa: E402
 from cairn.types import Budget  # noqa: E402
@@ -56,6 +57,9 @@ class Case:
     max_steps: int = 12
     max_cost_usd: float = 0.25
     expect_memory_cited: bool = False
+    # When set, use the files connector from fixtures/<source_dir> instead of
+    # a JSON telemetry fixture.
+    source_dir: str = ""
 
 
 @dataclass
@@ -106,6 +110,17 @@ DATASET: list[Case] = [
         causal_path="src/ingest/config.py",
         causal_symbol="LOG_DIR",
         expect_memory_cited=True,
+    ),
+    Case(
+        name="ci_test_failure",
+        fixture="",
+        task=CI_TASK,
+        cassette="ci_test_failure.json",
+        must_match=("disk", "logrotate"),
+        causal_key="disk_full",
+        causal_path="src/ingest/config.py",
+        causal_symbol="LOG_DIR",
+        source_dir="ci/failed-workflow",
     ),
 ]
 
@@ -191,7 +206,8 @@ def run_all(
                 provider="mock",
                 model="mock-model",
                 repo_root=str(repo),
-                fixture_path=str(telemetry_dir / case.fixture),
+                fixture_path=str(telemetry_dir / case.fixture) if case.fixture else "",
+                source_dir=str(FIXTURES / case.source_dir) if case.source_dir else "",
                 memory_dir=str(memory_dir),
                 allowed_tools=DEFAULT_TOOLS,
                 max_steps=case.max_steps,

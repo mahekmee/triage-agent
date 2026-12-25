@@ -5,7 +5,7 @@
     "origin": "deterministic scripted benchmark (not a live-model recording)",
     "model": "mock-model",
     "task": "Alert: checkout error rate spiked to 35% at 14:05. Investigate.",
-    "recorded_at": "2026-12-24T04:10:30+00:00",
+    "recorded_at": "2026-12-25T11:54:08+00:00",
     "turns": 6,
     "verifiable": true
   },
@@ -30,7 +30,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "2cb86fb0fff29f29b70a48437344b48f7b6313bf5b878c00fc2c6fbf4ee37891"
+      "request_hash": "df341fd761a9846111d486bca275691367fb4523c64cb7700755b147ba696f1d"
     },
     {
       "message": {
@@ -53,7 +53,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "527c07c5be07e060c3ffc8cd48027bba1adcf794a05f96029166b5f359d517cc"
+      "request_hash": "ee6ee919ef9ccb728f8cc72f53aed477434cdd2afa568c874fee38babf91bfca"
     },
     {
       "message": {
@@ -75,7 +75,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "17afe51cf275af0e5f1e633e8068b117ffbf6eb579f2d31b847188918b1dff8f"
+      "request_hash": "ff8c806b6ca1874b55987235eafe4a96706e5b7a5dea13931e9b35ea968a83e0"
     },
     {
       "message": {
@@ -97,7 +97,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "38a6aacf7617f7547980b8a20663d493d8021af2ed5750aafffb2b8674c71482"
+      "request_hash": "667cef1e9230c1eb6ef178efac124eec9cf7f0e68ee9bb0a2473579fc3cefb08"
     },
     {
       "message": {
@@ -120,12 +120,12 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "ea7b16597e06a2782d51d936c60ce6ebcd866f1d9c27e2052f7293c917c77feb"
+      "request_hash": "aea5eac9f10d5e003b42c599952860d1d03a03ed532b91cc3795859f125a1155"
     },
     {
       "message": {
         "role": "assistant",
-        "content": "{\"severity\": \"SEV2\", \"summary\": \"Checkout error rate rose to 35% after v2.4.1 deployed the unbounded payments retry change.\", \"root_cause\": \"Commit 36a6163 (Refactor payments client retry policy) changed RetryPolicy.should_retry to always return True, so payment failures retried until the client budget was exhausted and checkout errors reached 35%.\", \"confidence\": 0.9, \"evidence\": [{\"source\": \"query_logs\", \"detail\": \"payment upstream failures followed by retry budget exhaustion\", \"quote\": \"2026-10-17T14:01:12Z ERROR upstream 500 from payments: connection reset by peer\"}, {\"source\": \"get_metric\", \"detail\": \"error_rate_pct climbed from 0.4 to 35.0\", \"quote\": \"14:05  35.0\"}, {\"source\": \"show_change\", \"detail\": \"should_retry now always returns True instead of checking max_retries\", \"quote\": \"+        return True  # retry until upstream recovers\", \"ref\": \"src/payments/client.py:16\"}], \"suggested_fix\": \"Roll back v2.4.1 (commit 36a6163) and restore the bounded RetryPolicy.should_retry check.\", \"causal_change\": {\"commit\": \"36a61634a10e793003315e56c23712bc71860919\", \"path\": \"src/payments/client.py\", \"symbol\": \"should_retry\", \"summary\": \"RetryPolicy.should_retry always returns True, removing the max_retries bound.\"}, \"past_context\": null}",
+        "content": "{\"severity\": \"SEV2\", \"summary\": \"Checkout error rate rose to 35% after v2.4.1 deployed the unbounded payments retry change.\", \"root_cause\": \"Commit 36a6163 (Refactor payments client retry policy) changed RetryPolicy.should_retry to always return True, so payment failures retried until the client budget was exhausted and checkout errors reached 35%.\", \"confidence\": 0.9, \"evidence\": [{\"source\": \"query_logs\", \"detail\": \"payment upstream failures followed by retry budget exhaustion\", \"quote\": \"2026-10-17T14:01:12Z ERROR upstream 500 from payments: connection reset by peer\"}, {\"source\": \"get_metric\", \"detail\": \"error_rate_pct climbed from 0.4 to 35.0\", \"quote\": \"14:05  35.0\"}, {\"source\": \"show_change\", \"detail\": \"should_retry now always returns True instead of checking max_retries\", \"quote\": \"+        return True  # retry until upstream recovers\", \"ref\": \"src/payments/client.py:16\"}], \"suggested_fix\": \"Roll back v2.4.1 (commit 36a6163) and restore the bounded RetryPolicy.should_retry check.\", \"causal_change\": {\"commit\": \"36a61634a10e793003315e56c23712bc71860919\", \"path\": \"src/payments/client.py\", \"symbol\": \"should_retry\", \"summary\": \"RetryPolicy.should_retry always returns True, removing the max_retries bound.\"}, \"past_context\": null, \"uncertainties\": [\"Only checkout error rate and aggregate logs were inspected; other services were not ruled out.\"]}",
         "tool_calls": []
       },
       "stop_reason": "end_turn",
@@ -134,7 +134,7 @@
         "output_tokens": 80,
         "cache_read_tokens": 0
       },
-      "request_hash": "f192746d21345bb3695df327e019f4a32679e73a150f29128110fc6505c6123b"
+      "request_hash": "7fb0e11222dd355c08788d2432297ceb9dd86b52cf4195faf7353bc14c1a74b5"
     }
   ]
 }

@@ -5,7 +5,7 @@
     "origin": "deterministic scripted benchmark (not a live-model recording)",
     "model": "mock-model",
     "task": "Alert: ingest halted with write failures at 02:16. Investigate.",
-    "recorded_at": "2026-12-24T04:10:31+00:00",
+    "recorded_at": "2026-12-25T11:54:11+00:00",
     "turns": 6,
     "verifiable": true
   },
@@ -30,7 +30,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "dd8ba27367170f98fd159eb5ff2aee25a45feff3f92a2d06d3f5b5889ed62b9f"
+      "request_hash": "d95376fae135a3cfa9e1e5a9c4b557dade33093301757d8188d33acfdb9c9b78"
     },
     {
       "message": {
@@ -53,7 +53,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "2d99338846ef8f496ee8e00f933056867c1b18cf8173a5b0866e5fba009c1e2e"
+      "request_hash": "4b1fb5effe86b1d070c1b4465301df13329ded5b03a4e8e0a39033a28f0d2fb4"
     },
     {
       "message": {
@@ -75,7 +75,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "7aca6262ab5f70822f84b4909af82a70aaa65e0fa2bea8663c5082e9e820e266"
+      "request_hash": "0456f8c7e04d9e062d5659cda023f1fc023d8e1e1fba6c044def5137bc0e8241"
     },
     {
       "message": {
@@ -97,7 +97,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "e83156799b5bfff1ae12a6c2cba2c8a131ce78861a397a78206bef88306c0e3b"
+      "request_hash": "202ac1ce9e75ca0bf42001b926dd1a38b10228907308f4b26a5ee5cd08c2c7f0"
     },
     {
       "message": {
@@ -120,12 +120,12 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "25c60a557e108698b267b690c3ff6dceff614a0b4117dccdcb7eaeb41f2909ec"
+      "request_hash": "7267483ca985584d7323923c0a5ce633b4d2411256ecaf0696eb281718e7f9d5"
     },
     {
       "message": {
         "role": "assistant",
-        "content": "{\"severity\": \"SEV2\", \"summary\": \"Ingest halted at 02:16 after /data reached 99.6% and segment writes failed.\", \"root_cause\": \"Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.\", \"confidence\": 0.9, \"evidence\": [{\"source\": \"query_logs\", \"detail\": \"ingest segment write failed with no space left on device\", \"quote\": \"2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device\"}, {\"source\": \"get_metric\", \"detail\": \"disk_pct climbed from 88.0 to 99.6\", \"quote\": \"02:18  99.6\"}, {\"source\": \"show_change\", \"detail\": \"LOG_DIR moved from /var/log/ingest to /data/ingest/logs\", \"quote\": \"+LOG_DIR = \\\"/data/ingest/logs\\\"\", \"ref\": \"src/ingest/config.py:6\"}], \"suggested_fix\": \"Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.\", \"causal_change\": {\"commit\": \"4fd97a5d6db7508393d68da8b9da757e7249acf5\", \"path\": \"src/ingest/config.py\", \"symbol\": \"LOG_DIR\", \"summary\": \"LOG_DIR moved under /data without updating the logrotate path.\"}, \"past_context\": \"incident-2026-11-03-disk_full.md: the prior disk-full was caused by log rotation not covering the service's log path.\"}",
+        "content": "{\"severity\": \"SEV2\", \"summary\": \"Ingest halted at 02:16 after /data reached 99.6% and segment writes failed.\", \"root_cause\": \"Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old logs accumulated on /data until disk_pct reached 99.6% and ingest writes failed.\", \"confidence\": 0.9, \"evidence\": [{\"source\": \"query_logs\", \"detail\": \"ingest segment write failed with no space left on device\", \"quote\": \"2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device\"}, {\"source\": \"get_metric\", \"detail\": \"disk_pct climbed from 88.0 to 99.6\", \"quote\": \"02:18  99.6\"}, {\"source\": \"show_change\", \"detail\": \"LOG_DIR moved from /var/log/ingest to /data/ingest/logs\", \"quote\": \"+LOG_DIR = \\\"/data/ingest/logs\\\"\", \"ref\": \"src/ingest/config.py:6\"}], \"suggested_fix\": \"Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs, then clear the accumulated archives.\", \"causal_change\": {\"commit\": \"4fd97a5d6db7508393d68da8b9da757e7249acf5\", \"path\": \"src/ingest/config.py\", \"symbol\": \"LOG_DIR\", \"summary\": \"LOG_DIR moved under /data without updating the logrotate path.\"}, \"past_context\": \"incident-2026-11-03-disk_full.md: the prior disk-full was caused by log rotation not covering the service's log path.\", \"uncertainties\": [\"Whether other hosts sharing the /data volume were also close to full was not checked.\"]}",
         "tool_calls": []
       },
       "stop_reason": "end_turn",
@@ -134,7 +134,7 @@
         "output_tokens": 80,
         "cache_read_tokens": 0
       },
-      "request_hash": "c01dcbb22fb90e48046ff05486b41f046eb924973ce68a9fd4f8bfab3e7cf7de"
+      "request_hash": "00dec93db78871de7ace4e97b828e9e78fe1917f22043a95873766d8be16d01a"
     }
   ]
 }

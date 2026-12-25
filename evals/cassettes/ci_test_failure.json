@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "metadata": {
+    "case": "ci_test_failure",
+    "origin": "deterministic scripted benchmark (not a live-model recording)",
+    "model": "mock-model",
+    "task": "GitHub Actions workflow `ci` failed in job `test (3.12)` at step `Run pytest -q`. Investigate the likely cause and correlate it with recent changes.",
+    "recorded_at": "2026-12-25T11:54:12+00:00",
+    "turns": 6,
+    "verifiable": true
+  },
+  "responses": [
+    {
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "c1",
+            "name": "query_logs",
+            "arguments": {
+              "level": "ERROR",
+              "limit": 10
+            }
+          }
+        ]
+      },
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_read_tokens": 0
+      },
+      "request_hash": "f44f3bbb1f0bd73d3ac8c663f8d19bdac92510d3e2dda9a5c0628309b857a521"
+    },
+    {
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "c2",
+            "name": "query_logs",
+            "arguments": {
+              "contains": "test_write_segment",
+              "limit": 10
+            }
+          }
+        ]
+      },
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_read_tokens": 0
+      },
+      "request_hash": "6aa5c00200d716f02c05c73e6575c8aea750ce5f3a2f4257b29812d6a133e510"
+    },
+    {
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "c3",
+            "name": "recent_changes",
+            "arguments": {
+              "limit": 8
+            }
+          }
+        ]
+      },
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_read_tokens": 0
+      },
+      "request_hash": "a552a4cd8af2cae19d76005ee2ac46e5760dbb77b0a009c126942341b4c803d9"
+    },
+    {
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "c4",
+            "name": "show_change",
+            "arguments": {
+              "commit": "4fd97a5d6db7508393d68da8b9da757e7249acf5",
+              "path": "src/ingest/config.py"
+            }
+          }
+        ]
+      },
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_read_tokens": 0
+      },
+      "request_hash": "17f0974fbe0fb7e6d6a0a517355596286b1b4bfabedd6a0d9aaddc06044542e9"
+    },
+    {
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "c5",
+            "name": "read_file",
+            "arguments": {
+              "path": "ops/logrotate.conf"
+            }
+          }
+        ]
+      },
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_read_tokens": 0
+      },
+      "request_hash": "2211b0b0e55e1a170a5302448ada9e5a9a2e28b37e3b260209f4037d2a60a43f"
+    },
+    {
+      "message": {
+        "role": "assistant",
+        "content": "{\"severity\": \"SEV2\", \"summary\": \"The `test (3.12)` job failed in `test_write_segment` because the runner ran out of disk space while writing a segment.\", \"root_cause\": \"Commit 4fd97a5 (Move ingest logs under the data volume) moved LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old ingest logs stayed on /data while logrotate only covered /var/log/ingest; the volume filled and the test segment write failed with ENOSPC.\", \"confidence\": 0.88, \"evidence\": [{\"source\": \"query_logs\", \"detail\": \"the failing test ended with OSError ENOSPC\", \"quote\": \"FAILED tests/test_ingest.py::test_write_segment - OSError: [Errno 28] No space left on device\"}, {\"source\": \"query_logs\", \"detail\": \"segment write failed with no space left on device\", \"quote\": \"2026-10-17T02:16:05Z ERROR failed to write /data/segments/000123.seg: no space left on device\"}, {\"source\": \"show_change\", \"detail\": \"LOG_DIR moved from /var/log/ingest to /data/ingest/logs\", \"quote\": \"+LOG_DIR = \\\"/data/ingest/logs\\\"\", \"ref\": \"src/ingest/config.py:6\"}, {\"source\": \"read_file\", \"detail\": \"ops/logrotate.conf still only rotates logs under the old path\", \"quote\": \"/var/log/ingest/*.log {\"}], \"suggested_fix\": \"Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit 4fd97a5), clear the stale archives from the runner, and rerun the `ci` workflow.\", \"causal_change\": {\"commit\": \"4fd97a5d6db7508393d68da8b9da757e7249acf5\", \"path\": \"src/ingest/config.py\", \"symbol\": \"LOG_DIR\", \"summary\": \"LOG_DIR moved under /data without updating ops/logrotate.conf.\"}, \"past_context\": null, \"uncertainties\": [\"Only the failed `test (3.12)` job log was provided; other jobs and runners in the workflow were not checked.\", \"The fixture is a normalised job-log excerpt, so earlier build steps and raw runner disk metrics were not available.\"]}",
+        "tool_calls": []
+      },
+      "stop_reason": "end_turn",
+      "usage": {
+        "input_tokens": 200,
+        "output_tokens": 80,
+        "cache_read_tokens": 0
+      },
+      "request_hash": "7a536dad8c39a81a2f724e3b783162b36cecea41fff4ebb09174f2537ea6511c"
+    }
+  ]
+}

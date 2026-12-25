@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -70,6 +70,14 @@ class IncidentReport(BaseModel):
         default=None,
         max_length=2000,
         description="relevant prior incident filename and why it matches, or null",
+    )
+    uncertainties: list[Annotated[str, Field(min_length=3, max_length=400)]] = Field(
+        default_factory=list,
+        max_length=10,
+        description=(
+            "what remains unknown, unverified or untested after the investigation; "
+            "empty list when nothing material is open"
+        ),
     )
 
 

@@ -23,6 +23,7 @@ for _p in (ROOT / "src", ROOT):
 from fixtures.demo_repo.build import build_demo_repo  # noqa: E402
 
 from cairn.config import DEFAULT_TOOLS, Settings  # noqa: E402
+from cairn.demo import CI_TASK  # noqa: E402
 from cairn.guardrails import Policy  # noqa: E402
 from cairn.loop import run  # noqa: E402
 from cairn.providers import (  # noqa: E402
@@ -50,20 +51,41 @@ def main() -> int:
         slow_task = "Alert: p99 latency 2400ms at 11:55. Investigate."
         disk_task = "Alert: ingest halted with write failures at 02:16. Investigate."
         scenarios = [
-            ("bad_deploy", "bad_deploy.json", bad_task, _bad_deploy(repo, shas, policy)),
-            ("slow_query", "slow_query.json", slow_task, _slow_query(repo, shas, policy)),
-            ("disk_full", "disk_full.json", disk_task, _disk_full(repo, shas, policy)),
+            (
+                "bad_deploy",
+                bad_task,
+                _bad_deploy(repo, shas, policy),
+                {"fixture_path": str(FIXTURES / "telemetry" / "bad_deploy.json")},
+            ),
+            (
+                "slow_query",
+                slow_task,
+                _slow_query(repo, shas, policy),
+                {"fixture_path": str(FIXTURES / "telemetry" / "slow_query.json")},
+            ),
+            (
+                "disk_full",
+                disk_task,
+                _disk_full(repo, shas, policy),
+                {"fixture_path": str(FIXTURES / "telemetry" / "disk_full.json")},
+            ),
+            (
+                "ci_test_failure",
+                CI_TASK,
+                _ci_test_failure(repo, shas, policy),
+                {"source_dir": str(FIXTURES / "ci" / "failed-workflow")},
+            ),
         ]
-        for name, fixture, task, (calls, report) in scenarios:
+        for name, task, (calls, report), telemetry in scenarios:
             settings = Settings(
                 provider="mock",
                 model="mock-model",
                 repo_root=str(repo),
-                fixture_path=str(FIXTURES / "telemetry" / fixture),
                 memory_dir=str(FIXTURES / "memory"),
                 allowed_tools=frozenset(DEFAULT_TOOLS),
                 max_steps=12,
                 max_cost_usd=0.25,
+                **telemetry,
             )
             script = [
                 *(
@@ -114,8 +136,19 @@ def main() -> int:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _tool_output(repo: Path, fixture: str, policy: Policy, tool: str, args: dict) -> str:
-    registry = build_registry(policy, fixture_path=FIXTURES / "telemetry" / fixture)
+def _tool_output(
+    repo: Path,
+    fixture: str | None,
+    policy: Policy,
+    tool: str,
+    args: dict,
+    *,
+    source_dir: Path | None = None,
+) -> str:
+    if source_dir is not None:
+        registry = build_registry(policy, source_dir=source_dir)
+    else:
+        registry = build_registry(policy, fixture_path=FIXTURES / "telemetry" / str(fixture))
     out = registry.dispatch(ToolCall("q", tool, args))
     if not out.ok:
         raise AssertionError(f"{tool} failed: {out.content}")
@@ -190,6 +223,12 @@ def _bad_deploy(repo: Path, shas: dict[str, str], policy: Policy):
             ),
         },
         "past_context": None,
+        "uncertainties": [
+            (
+                "Only checkout error rate and aggregate logs were inspected; other services "
+                "were not ruled out."
+            ),
+        ],
     }
     return calls, report
 
@@ -253,6 +292,12 @@ def _slow_query(repo: Path, shas: dict[str, str], policy: Policy):
             ),
         },
         "past_context": None,
+        "uncertainties": [
+            (
+                "Only the db_connections metric and the slow-query log line were inspected; "
+                "lock contention from other queries was not ruled out."
+            ),
+        ],
     }
     return calls, report
 
@@ -315,6 +360,90 @@ def _disk_full(repo: Path, shas: dict[str, str], policy: Policy):
             "incident-2026-11-03-disk_full.md: the prior disk-full was caused by log "
             "rotation not covering the service's log path."
         ),
+        "uncertainties": [
+            "Whether other hosts sharing the /data volume were also close to full was not checked.",
+        ],
+    }
+    return calls, report
+
+
+def _ci_test_failure(repo: Path, shas: dict[str, str], policy: Policy):
+    source_dir = FIXTURES / "ci" / "failed-workflow"
+    calls = [
+        ("query_logs", {"level": "ERROR", "limit": 10}),
+        ("query_logs", {"contains": "test_write_segment", "limit": 10}),
+        ("recent_changes", {"limit": 8}),
+        ("show_change", {"commit": shas["disk_full"], "path": "src/ingest/config.py"}),
+        ("read_file", {"path": "ops/logrotate.conf"}),
+    ]
+    outs = {
+        f"{t}:{i}": _tool_output(repo, None, policy, t, a, source_dir=source_dir)
+        for i, (t, a) in enumerate(calls)
+    }
+    commit = shas["disk_full"]
+    report = {
+        "severity": "SEV2",
+        "summary": (
+            "The `test (3.12)` job failed in `test_write_segment` because the runner "
+            "ran out of disk space while writing a segment."
+        ),
+        "root_cause": (
+            f"Commit {commit[:7]} (Move ingest logs under the data volume) moved "
+            'LOG_DIR to /data/ingest/logs without updating ops/logrotate.conf, so old '
+            "ingest logs stayed on /data while logrotate only covered /var/log/ingest; "
+            "the volume filled and the test segment write failed with ENOSPC."
+        ),
+        "confidence": 0.88,
+        "evidence": [
+            _evidence(
+                "query_logs",
+                "the failing test ended with OSError ENOSPC",
+                "FAILED tests/test_ingest.py::test_write_segment - OSError: "
+                "[Errno 28] No space left on device",
+                outs["query_logs:1"],
+            ),
+            _evidence(
+                "query_logs",
+                "segment write failed with no space left on device",
+                "2026-10-17T02:16:05Z ERROR failed to write "
+                "/data/segments/000123.seg: no space left on device",
+                outs["query_logs:0"],
+            ),
+            _evidence(
+                "show_change",
+                "LOG_DIR moved from /var/log/ingest to /data/ingest/logs",
+                '+LOG_DIR = "/data/ingest/logs"',
+                outs["show_change:3"],
+                ref="src/ingest/config.py:6",
+            ),
+            _evidence(
+                "read_file",
+                "ops/logrotate.conf still only rotates logs under the old path",
+                "/var/log/ingest/*.log {",
+                outs["read_file:4"],
+            ),
+        ],
+        "suggested_fix": (
+            f"Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit "
+            f"{commit[:7]}), clear the stale archives from the runner, and rerun the `ci` workflow."
+        ),
+        "causal_change": {
+            "commit": commit,
+            "path": "src/ingest/config.py",
+            "symbol": "LOG_DIR",
+            "summary": "LOG_DIR moved under /data without updating ops/logrotate.conf.",
+        },
+        "past_context": None,
+        "uncertainties": [
+            (
+                "Only the failed `test (3.12)` job log was provided; other jobs and runners "
+                "in the workflow were not checked."
+            ),
+            (
+                "The fixture is a normalised job-log excerpt, so earlier build steps and raw "
+                "runner disk metrics were not available."
+            ),
+        ],
     }
     return calls, report
 

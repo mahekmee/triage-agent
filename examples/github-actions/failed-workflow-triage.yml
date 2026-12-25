@@ -1,0 +1,122 @@
+name: Cairn CI failure triage
+
+# Example: investigate a failed GitHub Actions workflow with Cairn and print
+# the evidence-verified report in the workflow run summary.
+#
+# Cairn is NOT a GitHub App and makes no GitHub API calls. This workflow uses
+# the scoped GITHUB_TOKEN only to read the failed run's log with `gh`, then
+# runs Cairn as a read-only CLI step over the checked-out repository and the
+# staged log directory. Copy this file into .github/workflows/ in the
+# repository whose CI you want to investigate and adjust names/paths.
+#
+# Requirements:
+#   - the CI workflow whose failures this job investigates is named below
+#   - a live model secret: ANTHROPIC_API_KEY (with CAIRN_PROVIDER=anthropic),
+#     or CAIRN_API_KEY + CAIRN_BASE_URL + CAIRN_MODEL for an HTTPS
+#     OpenAI-compatible endpoint
+#   - fetch-depth: 0 so recent_changes / show_change / pickaxe / blame see
+#     history at the failed commit
+#   - Python 3.11+ and git (both available on ubuntu-latest)
+#
+# Security notes:
+#   - Runs on `workflow_run` from the default branch's workflow definition, so
+#     a pull request cannot change this job's steps before it runs.
+#   - The failed job log is untrusted input. Cairn is read-only, quotes are
+#     grounding-verified and tool output is bounded; a human still reviews the
+#     report before acting.
+#   - Fork pull requests do not receive repository secrets by default.
+#   - Pin actions and the package source to commit SHAs or a trusted tag in
+#     production. Tags are used here for readability.
+#   - the runner has network access for `pip install` and the model provider
+#   - do not add `pull-requests: write` unless you extend this example to post
+#     the report as a PR comment.
+
+on:
+  workflow_run:
+    workflows: ["CI"]          # must match the `name:` of your CI workflow
+    types: [completed]
+
+permissions:
+  actions: read                # read the failed run's log with gh
+  contents: read
+
+jobs:
+  investigate:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the failed commit's repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0       # full history for git-aware tools
+
+      - name: Install Cairn
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "git+https://github.com/mahekmee/triage-agent.git"
+          cairn --help >/dev/null
+
+      - name: Stage the failed job log
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cairn-telemetry"
+          gh run view "$RUN_ID" --log-failed \
+            > "$RUNNER_TEMP/cairn-telemetry/logs.txt"
+          # Fail loudly if the log could not be fetched or is empty.
+          test -s "$RUNNER_TEMP/cairn-telemetry/logs.txt"
+
+      - name: Investigate with Cairn
+        id: cairn
+        env:
+          CAIRN_PROVIDER: anthropic
+          CAIRN_MODEL: claude-sonnet-4-5
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # OpenAI-compatible endpoint instead:
+          # CAIRN_PROVIDER: openai-compatible
+          # CAIRN_BASE_URL: https://your-endpoint.example/v1
+          # CAIRN_MODEL: your-model
+          # CAIRN_API_KEY: ${{ secrets.CAIRN_API_KEY }}
+          CAIRN_MAX_STEPS: "15"
+          CAIRN_MAX_COST_USD: "0.50"
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p cairn-out
+          TASK="GitHub Actions workflow \`${WORKFLOW_NAME}\` failed on branch \`${BRANCH}\` at commit ${SHA}. Run: ${RUN_URL}. Investigate the likely cause and correlate it with recent changes."
+          cairn triage --quiet --format markdown \
+            --repo . \
+            --memory-dir incidents \
+            --source-dir "$RUNNER_TEMP/cairn-telemetry" \
+            --save-report cairn-out/report.json \
+            --save-transcript cairn-out/transcript.json \
+            "$TASK" > cairn-out/report.md
+          # Re-verify the saved report offline against the transcript and git.
+          cairn verify --report cairn-out/report.json \
+            --transcript cairn-out/transcript.json --repo .
+          {
+            echo "### Cairn CI failure report"
+            echo
+            cat cairn-out/report.md
+            echo
+            echo "> Evidence quotes and the causal change were verified against the tool transcript and git. A human reviews and decides the fix."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "report_path=cairn-out/report.md" >> "$GITHUB_OUTPUT"
+
+      - name: Upload report artifacts
+        if: always() && steps.cairn.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cairn-report
+          path: cairn-out/
+          if-no-files-found: ignore
+          retention-days: 7

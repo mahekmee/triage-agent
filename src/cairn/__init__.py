@@ -1,4 +1,4 @@
-"""Cairn — grounded incident investigation over a real git repository."""
+"""Cairn - AI-powered CI failure investigator with verified evidence."""
 
 from cairn.loop import AgentResult, run
 from cairn.types import Budget
