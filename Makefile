@@ -2,7 +2,7 @@
 # (Git Bash / WSL / chocolatey make). They are thin wrappers over the same
 # commands documented in README.md.
 
-.PHONY: help install dev test lint fmt evals bench demo-repo demo verify verify-venv clean
+.PHONY: help install dev test lint fmt evals bench demo-repo demo demo-media verify verify-venv clean
 
 help:  ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -34,12 +34,16 @@ verify:  ## Run lint, tests and the eval gate offline
 verify-venv:  ## Run the same checks in a temporary isolated venv
 	python scripts/verify.py --venv
 
-demo-repo:  ## Build the deterministic demo repository at .demo-repo
+demo:  ## Investigate the bundled failed-workflow sample offline in Markdown
+	python scripts/demo.py
+
+demo-repo:  ## Replay the disk_full case offline against a kept demo repo
 	rm -rf .demo-repo
 	python -c "from pathlib import Path; from fixtures.demo_repo.build import build_demo_repo; build_demo_repo(Path('.demo-repo'))"
-
-demo: demo-repo  ## Replay the disk_full case offline in Markdown
 	cairn triage --replay evals/cassettes/disk_full.json --repo .demo-repo --fixture fixtures/telemetry/disk_full.json --memory-dir fixtures/memory --format markdown "Alert: ingest halted with write failures at 02:16. Investigate."
+
+demo-media:  ## Regenerate ui/assets/cairn-demo.gif from the offline demo (needs Pillow)
+	python scripts/build_demo_media.py
 
 clean:  ## Remove caches, demo repo and build artifacts
 	rm -rf .pytest_cache .ruff_cache .demo-repo build dist *.egg-info

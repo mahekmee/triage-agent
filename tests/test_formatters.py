@@ -101,6 +101,26 @@ def test_past_context_section_is_included_only_when_present() -> None:
     assert "**Past Context**" not in format_incident_report(REPORT)
 
 
+def test_uncertainties_section_is_included_only_when_present() -> None:
+    questions = [
+        "Other jobs in the workflow were not inspected.",
+        "Raw runner disk metrics were unavailable.",
+    ]
+    markdown = format_incident_report({**REPORT, "uncertainties": questions})
+    assert (
+        "**Uncertainties**\n"
+        "- Other jobs in the workflow were not inspected.\n"
+        "- Raw runner disk metrics were unavailable."
+    ) in markdown
+    assert markdown.index("**Evidence**") < markdown.index("**Uncertainties**")
+    assert markdown.index("**Uncertainties**") < markdown.index("**Proposed Action**")
+
+    assert "**Uncertainties**" not in format_incident_report({**REPORT, "uncertainties": []})
+    assert "**Uncertainties**" not in format_incident_report(REPORT)
+    no_questions = {**REPORT, "uncertainties": ["  ", ""]}
+    assert "**Uncertainties**" not in format_incident_report(no_questions)
+
+
 def _patch_cli(monkeypatch, result):
     from cairn.config import Settings
 

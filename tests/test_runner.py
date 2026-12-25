@@ -18,9 +18,9 @@ def test_eval_scorecard_reports_cost_tokens_steps_and_memory() -> None:
 
     scores = run_all()
     totals = scorecard_totals(scores)
-    assert totals["cases"] == 3
-    assert totals["passed"] == 3
-    assert totals["memory_ok"] == 3
+    assert totals["cases"] == 4
+    assert totals["passed"] == 4
+    assert totals["memory_ok"] == 4
     assert totals["steps_p50"] == 6
     assert totals["steps_p95"] == 6
     assert totals["input_tokens"] > 0

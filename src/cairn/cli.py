@@ -402,6 +402,20 @@ def _cmd_forget(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_demo(args: argparse.Namespace) -> int:
+    from cairn.demo import run_demo
+
+    repo_dir = Path(args.repo).expanduser().resolve() if args.repo else None
+    code, _result = run_demo(
+        repo_dir,
+        output_format=(args.format or "markdown").lower(),
+        quiet=args.quiet,
+        save_report=args.save_report,
+        save_transcript=args.save_transcript,
+    )
+    return code
+
+
 # --------------------------------------------------------------------------- #
 # bench
 # --------------------------------------------------------------------------- #
@@ -427,7 +441,10 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cairn", description="Grounded incident investigation.")
+    parser = argparse.ArgumentParser(
+        prog="cairn",
+        description="AI-powered CI failure investigator with verified evidence.",
+    )
     sub = parser.add_subparsers(dest="verb", required=True)
 
     t = sub.add_parser("triage", help="investigate one alert")
@@ -492,12 +509,37 @@ def _parser() -> argparse.ArgumentParser:
 
     b = sub.add_parser("bench", help="run the deterministic benchmark / eval gate")
     b.set_defaults(func=_cmd_bench)
+
+    d = sub.add_parser(
+        "demo", help="investigate the bundled failed-workflow sample offline"
+    )
+    d.add_argument(
+        "--repo",
+        default=None,
+        help="keep the deterministic demo repository at this path (default: temporary)",
+    )
+    d.add_argument("--format", choices=("json", "markdown"), default="markdown")
+    d.add_argument(
+        "--quiet", action="store_true", help="print only the grounded report"
+    )
+    d.add_argument(
+        "--save-report", dest="save_report", default=None,
+        help="write the resulting IncidentReport JSON",
+    )
+    d.add_argument(
+        "--save-transcript", dest="save_transcript", default=None,
+        help="write the successful tool outputs and supplied memory names",
+    )
+    d.set_defaults(func=_cmd_demo)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(argv if argv is not None else sys.argv[1:])
-    verbs = {"triage", "verify", "remember", "memory", "forget", "bench", "-h", "--help"}
+    verbs = {
+        "triage", "verify", "remember", "memory", "forget", "bench", "demo",
+        "-h", "--help",
+    }
     if not argv:
         _parser().print_help()
         return 2

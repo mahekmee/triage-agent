@@ -1,0 +1,13 @@
+{
+  "source": "synthetic sample fixture (not a real GitHub Actions run)",
+  "repository": "mahekmee/triage-agent",
+  "workflow": "ci",
+  "run_id": 123456789,
+  "run_attempt": 1,
+  "job": "test (3.12)",
+  "failed_step": "Run pytest -q",
+  "head_branch": "demo/ci-test-failure",
+  "head_sha": "36a61634a10e793003315e56c23712bc71860919",
+  "pull_request": 42,
+  "conclusion": "failure"
+}

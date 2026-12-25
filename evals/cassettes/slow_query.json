@@ -5,7 +5,7 @@
     "origin": "deterministic scripted benchmark (not a live-model recording)",
     "model": "mock-model",
     "task": "Alert: p99 latency 2400ms at 11:55. Investigate.",
-    "recorded_at": "2026-12-24T04:10:30+00:00",
+    "recorded_at": "2026-12-25T11:54:09+00:00",
     "turns": 6,
     "verifiable": true
   },
@@ -30,7 +30,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "1884b963da7d25b2a88b4a7a22e59984ca2b9a0de350be1cc2dbb9b04e1e6a06"
+      "request_hash": "0db30ae7c2d7f067cb7105d657fb990e1a9d38f20f68ebe4ec08a15fec380bc4"
     },
     {
       "message": {
@@ -53,7 +53,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "680c4cf813a6e57903d6f4143b8f5b2213c8bd5366c7111a0467e79eaf047bfd"
+      "request_hash": "e352784d8d2cad8f1d39e89571627248e6e2c17e7c67f4cf2a2c85cd12a7821d"
     },
     {
       "message": {
@@ -75,7 +75,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "1acf3cee3913430208002a7442e2e8e07a66bf3e9650da9fcc8995ac4817c6df"
+      "request_hash": "392b21266aea4e2b6116aa5d1f8979e1ed87d275e8a48ffda3e9cf6f0bcaff0e"
     },
     {
       "message": {
@@ -97,7 +97,7 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "c1179d6ef767a7f111a59f8a9f59c29cd3774760ba3f38acf20570e3c8f6cca4"
+      "request_hash": "835050dcc314774a62d0b6f889bb40736ff734498f4ed0b612f06b08090275ff"
     },
     {
       "message": {
@@ -120,12 +120,12 @@
         "output_tokens": 20,
         "cache_read_tokens": 0
       },
-      "request_hash": "d7c8e84121ead44992656572048e9c2b25d0e310d73d4567392c7019c8447336"
+      "request_hash": "54a9918029b017bf032287a6c7d8799d2e38ad92b2f4288d47dddadae64477e2"
     },
     {
       "message": {
         "role": "assistant",
-        "content": "{\"severity\": \"SEV2\", \"summary\": \"p99 latency reached 2400ms as the order database connection pool saturated to 100/100.\", \"root_cause\": \"Commit 8bd9e26 (Use unbounded pending order scan) replaced the bounded pending-orders query with SELECT * and fetchall(), so slow scans held connections until the pool was exhausted and p99 latency hit 2400ms.\", \"confidence\": 0.88, \"evidence\": [{\"source\": \"query_logs\", \"detail\": \"a pending-orders query taking 4.1s held a database connection\", \"quote\": \"slow query (4120ms): SELECT * FROM orders WHERE status='pending'\"}, {\"source\": \"get_metric\", \"detail\": \"db_connections saturated at 100/100 and stayed there\", \"quote\": \"11:53  100.0\"}, {\"source\": \"show_change\", \"detail\": \"pending_orders switched to SELECT * and fetchall()\", \"quote\": \"+    query = \\\"SELECT * FROM orders WHERE status = ?\\\"\", \"ref\": \"src/orders/repository.py:8\"}], \"suggested_fix\": \"Roll back commit 8bd9e26 to restore the LIMIT 100/fetchmany query, or add a bounded query and index before re-enabling v3.1.0.\", \"causal_change\": {\"commit\": \"8bd9e26223935dc3a10a0ab56f403e52260cc217\", \"path\": \"src/orders/repository.py\", \"symbol\": \"pending_orders\", \"summary\": \"pending_orders runs SELECT * with fetchall() instead of a bounded LIMIT query.\"}, \"past_context\": null}",
+        "content": "{\"severity\": \"SEV2\", \"summary\": \"p99 latency reached 2400ms as the order database connection pool saturated to 100/100.\", \"root_cause\": \"Commit 8bd9e26 (Use unbounded pending order scan) replaced the bounded pending-orders query with SELECT * and fetchall(), so slow scans held connections until the pool was exhausted and p99 latency hit 2400ms.\", \"confidence\": 0.88, \"evidence\": [{\"source\": \"query_logs\", \"detail\": \"a pending-orders query taking 4.1s held a database connection\", \"quote\": \"slow query (4120ms): SELECT * FROM orders WHERE status='pending'\"}, {\"source\": \"get_metric\", \"detail\": \"db_connections saturated at 100/100 and stayed there\", \"quote\": \"11:53  100.0\"}, {\"source\": \"show_change\", \"detail\": \"pending_orders switched to SELECT * and fetchall()\", \"quote\": \"+    query = \\\"SELECT * FROM orders WHERE status = ?\\\"\", \"ref\": \"src/orders/repository.py:8\"}], \"suggested_fix\": \"Roll back commit 8bd9e26 to restore the LIMIT 100/fetchmany query, or add a bounded query and index before re-enabling v3.1.0.\", \"causal_change\": {\"commit\": \"8bd9e26223935dc3a10a0ab56f403e52260cc217\", \"path\": \"src/orders/repository.py\", \"symbol\": \"pending_orders\", \"summary\": \"pending_orders runs SELECT * with fetchall() instead of a bounded LIMIT query.\"}, \"past_context\": null, \"uncertainties\": [\"Only the db_connections metric and the slow-query log line were inspected; lock contention from other queries was not ruled out.\"]}",
         "tool_calls": []
       },
       "stop_reason": "end_turn",
@@ -134,7 +134,7 @@
         "output_tokens": 80,
         "cache_read_tokens": 0
       },
-      "request_hash": "03c74f8d398c6787e0673853213d746d8b7e019adc73fa10f6a294f65d426391"
+      "request_hash": "7a504b054022f0f6937b2b4c79c08d156e007c45955a715c4c57a8188aeedea5"
     }
   ]
 }

@@ -1,12 +1,12 @@
 [project]
 name = "cairn-agent"
 version = "0.2.0"
-description = "Grounded incident investigation: names the commit, file and symbol that caused an alert, with quotes that prove it."
+description = "AI-powered CI failure investigator for GitHub Actions: names the commit, file and symbol behind a failure, with quotes that prove it."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Mahek Imtiyaz", email = "maherimtiyaz7@gmail.com" }]
-keywords = ["llm", "agents", "ai", "sre", "incident-response", "root-cause", "git", "observability"]
+keywords = ["llm", "agents", "ai", "ci", "github-actions", "ci-failure", "root-cause", "git", "devtools"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -43,6 +43,15 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cairn"]
+
+# `cairn demo` is fully offline: ship the deterministic repo builder, the
+# synthetic failed-workflow log, the memory fixture and the scripted cassette
+# inside the wheel so a plain install can investigate the sample.
+[tool.hatch.build.targets.wheel.force-include]
+"fixtures/demo_repo/build.py" = "cairn/_demo/build.py"
+"fixtures/ci/failed-workflow/logs.txt" = "cairn/_demo/source/logs.txt"
+"fixtures/memory/incident-2026-11-03-disk_full.md" = "cairn/_demo/memory/incident-2026-11-03-disk_full.md"
+"evals/cassettes/ci_test_failure.json" = "cairn/_demo/ci_test_failure.json"
 
 [tool.hatch.build.targets.sdist]
 include = [

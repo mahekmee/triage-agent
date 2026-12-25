@@ -81,7 +81,8 @@ When done respond with ONLY a JSON object shaped like:
     "symbol": "<changed function/class/constant>",
     "summary": "<what changed>"
   } | null,
-  "past_context": "<prior incident filename and why it matches>" | null
+  "past_context": "<prior incident filename and why it matches>" | null,
+  "uncertainties": ["<what remains unknown, unverified or untested>"]
 }
 
 Grounding rules:
@@ -94,6 +95,10 @@ Grounding rules:
   pickaxe or blame output. When causal_change is set, at least one evidence item
   must quote a code tool. Leave causal_change null when no change is implicated.
 - past_context may only cite an incident note supplied below; otherwise null.
+- uncertainties lists only genuine gaps in evidence or untested assumptions
+  (for example, whether other jobs or hosts are affected). Never put a causal
+  claim there and never leave out a gap that limits confidence. Use [] when
+  nothing material is open.
 """
 
 
