@@ -605,9 +605,10 @@ def revalidate(
                     )
                 if symbol and symbol != "-" and not has_symbol(symbol, content):
                     return False, f"symbol {symbol} not found in {path} at {commit[:7]}"
-            elif symbol and symbol != "-":
-                if not has_symbol(symbol, show_change(repo_root, commit)):
-                    return False, f"symbol {symbol} not found in commit {commit[:7]} diff"
+            elif symbol and symbol != "-" and not has_symbol(
+                symbol, show_change(repo_root, commit)
+            ):
+                return False, f"symbol {symbol} not found in commit {commit[:7]} diff"
         except GitError as exc:
             return False, f"could not revalidate {commit[:7]}: {exc}"
 
