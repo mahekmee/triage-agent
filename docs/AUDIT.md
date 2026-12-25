@@ -1,8 +1,9 @@
 # Cairn v0.2 release audit
 
-**Date:** 2026-12-24 (updated 2026-12-25 after the product-gap and home-benchmark pass)
-**Scope:** `feat/competitive-benchmark` (`cairn-agent` 0.2.0 plus Unreleased),
-`src/cairn/` product additions, and the static UI in `ui/`.
+**Date:** 2026-12-24 (updated 2026-12-25 after the product-gap, home-benchmark and UI showcase/privacy passes)
+**Scope:** `main` (`cairn-agent` 0.2.0 plus Unreleased) and `feat/ui-showcase-privacy`
+for the stack marquee, comparison chart, showcase/closing sections and privacy
+page; `src/cairn/` product additions and the static UI in `ui/`.
 **Method:** source and test review, local offline runs, and headless Edge/CDP checks. This is an engineering
 release audit, not a third-party penetration test.
 
@@ -19,7 +20,9 @@ tests. Areas added during the audit and follow-up pass: the security hardening
 regression suite (`tests/test_security.py`), the static UI (`ui/` +
 `scripts/build_ui_data.py` + `tests/test_ui.py`), standalone transcript
 verification with structural git checks (`cairn verify`), memory report/index
-binding, and the home-screen benchmark strip with accessible motion.
+binding, the home-screen benchmark strip with accessible motion, and the
+follow-up stack marquee, comparison bar chart, showcase/closing sections and
+standalone privacy & security page.
 
 ### Unreleased items
 
@@ -341,13 +344,14 @@ to GitHub Pages on pushes to `main` (or manual dispatch). Enable **Settings →
 Pages → Build and deployment → GitHub Actions** once on the repository; the
 workflow fails at `configure-pages` until this is done, and it does not run
 from an unmerged branch. PR #10 was merged on 2026-12-24 (`b89ded4`). PR #13
-(`feat/competitive-benchmark`) carries the sourced benchmark, product-gap fixes,
-home benchmark/motion changes, stack marquee, comparison chart, showcase,
-closing CTA and privacy page; PR #14 (`fix/codeql-action-v4`) bumps both CodeQL
-action steps to v4.39.7 and supersedes Dependabot PRs #12 and #4. All remaining
-PRs are left open for maintainer review; none are merged by this pass.
-PR #1 was merged on 2026-12-23 (`882e225`, containing the
-rename/code-intelligence commit `f263236`).
+(`feat/competitive-benchmark`) merged on 2026-12-25 (`4c5bebd`), carrying the
+sourced benchmark, product-gap fixes and home benchmark/motion changes; PR #14
+(`fix/codeql-action-v4`) merged on 2026-12-25 (`2c935a1`), bumping both CodeQL
+action steps to v4.39.7 and superseding Dependabot PRs #12 and #4. The follow-up
+PR on `feat/ui-showcase-privacy` carries the stack marquee, comparison chart,
+showcase, closing CTA and privacy page; it is left open for maintainer review
+and is not merged by this pass. PR #1 was merged on 2026-12-23 (`882e225`,
+containing the rename/code-intelligence commit `f263236`).
 
 ---
 
@@ -403,14 +407,7 @@ Benchmark scorecard (deterministic scripted cassettes):
    are implemented only in Python and require the repository on disk; the
    browser mirror cannot and does not claim to prove them. The parity test fails
    if preset error text or ordering diverges.
-5. **Dependabot splits the CodeQL action pair.** Open PRs #12 (`init` to v4.39.7)
-   and #4 (`analyze` to v4.39.7) both fail `codeql / analyze (python)` because
-   all `github/codeql-action` steps in a workflow must run the same version.
-   Group `github/codeql-action` in `.github/dependabot.yml` (now grouped) and
-   land PR #14, which bumps both steps together to v4.39.7 and exists because
-   the paired bump cannot merge automatically; PRs #12 and #4 are superseded.
-   Never merge the halves separately.
-6. **Legacy memory notes and transcript-only verification are weaker paths.**
+5. **Legacy memory notes and transcript-only verification are weaker paths.**
    Notes written before the report embedding/index binding still receive git
    commit/path/symbol validation and, when a recorded SHA-256 exists, hash-format
    checks, but full report-binding and index-row checks apply to notes created
