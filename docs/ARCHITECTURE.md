@@ -44,7 +44,10 @@ The loop is bounded on steps, tokens and dollars (`Budget`). Provider retries us
    - `causal_change.commit` is a 7–40 character hex SHA, is backed by at least one code-tool evidence item, and appears with its path (and symbol, when given) in code-tool output from this run;
    - commit SHAs cited in `root_cause` agree with `causal_change.commit`, if one is set;
    - when a repository is supplied (`repo=...`), the causal commit exists, the path is in the paths that commit changed (`changed_paths`), and the file at that commit contains the symbol at token boundaries (`has_symbol`);
-   - `past_context` names an incident note that was supplied for this run.
+   - `past_context` names an incident note that was supplied for this run;
+   - `evidence[].ref`, when supplied, appears in that source's recorded output (the CI sample's `read_file` evidence therefore has no `ref`, because the tool output carries no filename or line number).
+
+`IncidentReport.uncertainties` is an optional, schema-validated list (up to 10 short items, 3–400 characters each, default `[]`). It is a place for open questions the report chooses to state rather than guess; it is rendered under `**Uncertainties**` before `**Proposed Action**` and is not proof of completeness.
 
 Failures become a feedback message and trigger at most two output retries. Exhausted schema retries end in `invalid_output`; exhausted grounding retries end in `ungrounded`. Neither returns an unverified report.
 
@@ -114,11 +117,23 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 
 `--record` requires a live provider and immediately replays the saved cassette to verify the same status and step count. `--replay` uses the cassette offline. The committed eval cassettes are clearly marked scripted benchmarks; they are generated against the real demo-repo tools, not recorded from a live model.
 
+## CI-failure demo (`cairn demo`)
+
+`src/cairn/demo.py` turns the bundled failed-workflow sample into a one-command offline run. It:
+
+1. builds the deterministic demo repository in a temporary directory (or `--repo PATH`, refusing a non-empty directory);
+2. loads the synthetic failed `ci / test (3.12)` job-log excerpt `fixtures/ci/failed-workflow/logs.txt` through the read-only `files` connector (`source_dir`);
+3. replays the scripted `evals/cassettes/ci_test_failure.json` cassette with `MockProvider.from_cassette` and the real read-only tools (`query_logs`, `recent_changes`, `show_change`, `read_file`);
+4. runs `run()` (schema validation + `verify_report`, including structural git checks);
+5. prints the trace and verified Markdown/JSON report, optionally saving `--save-report`/`--save-transcript`.
+
+`scripts/demo.py` is a thin wrapper for checkouts. The wheel force-includes the demo assets under `cairn/_demo/` (repo builder, log source, memory fixture, cassette) via `[tool.hatch.build.targets.wheel.force-include]`, so an installed package runs `cairn demo` with no checkout. The CI demo retrieves no prior memory (`past_context` is `null`) and states two uncertainties about what the normalised excerpt did not include. `scripts/build_demo_media.py` drives `run_demo` plus a fresh `verify_report` pass and renders the 16-scene, 63.5-second `ui/assets/cairn-demo.gif` deterministically with Pillow.
+
 ## Static UI and data regeneration
 
-`scripts/build_ui_data.py` is a deterministic generator (no wall-clock timestamps or temp paths) that builds the demo repo, replays `disk_full`, runs `verify_report` over one grounded and four tampered presets, writes/revalidates an approved memory note in a temporary directory (passing its name and directory for index binding), runs the benchmark scorecard, reads the successful `AgentResult.tool_outputs`, and derives the `landscape.proof` counts from those runs before emitting `ui/data.js`; `--check` verifies freshness in tests, CI and `scripts/verify.py`.
+`scripts/build_ui_data.py` is a deterministic generator (no wall-clock timestamps or temp paths) that builds the demo repo, runs the showcase case `ci_test_failure` (four cases total in the benchmark scorecard), runs `verify_report` over one grounded and four tampered presets, writes/revalidates an approved memory note in a temporary directory (passing its name and directory for index binding), runs the benchmark scorecard, reads the successful `AgentResult.tool_outputs`, and derives the `landscape.proof` counts from those runs before emitting `ui/data.js`; `--check` verifies freshness in tests, CI and `scripts/verify.py`.
 
-`ui/` is a static, self-contained set of pages with a strict CSP meta, no inline scripts/styles/handlers and no external requests. `ui/app.js` renders with `textContent` only, including `#home-benchmark` (four proof cards, a duplicated-and-`aria-hidden` proof reel, six peer pills, gap line, disclosure and reviewed date, all from `data.landscape`), the generated competitive `#landscape` matrix and its six-capability comparison chart (`benchCounts`/`bar` segments from `data.landscape.matrix`), the `#stack` two-row marquee (`STACK_ROWS` duplicated once with `aria-hidden`), and the `#showcase` tab views whose verify/replay/memory lines are built from generated report, cassette and approval data; `ui/verifier.js` mirrors `src/cairn/verify.py` for the demo workbench and is checked against the Python verifier on every preset by `tests/test_ui.py`. Python remains the enforcement point. `ui/privacy.html` plus `ui/privacy.js` (reveal-only) document privacy and security under the same CSP with no storage or network use. `.github/workflows/pages.yml` deploys `ui/` from `main`; `docs/AUDIT.md` records the UI design, competitive sources, browser checks and verification log.
+`ui/` is a static, self-contained set of pages with a strict CSP meta, no inline scripts/styles/handlers, no external requests and no runtime CDN. `ui/app.js` renders with `textContent` only. The hero includes three five-second answers (`what`, `who`, `why different`); `#journey` shows the four-step CI journey and the local GIF `ui/assets/cairn-demo.gif`; `#home-benchmark` carries four proof cards, a duplicated-and-`aria-hidden` proof reel, six peer pills, a gap line, disclosure and reviewed date from `data.landscape`; `#landscape` renders the competitive matrix and six-capability comparison chart; `#stack` is the two-row marquee (`STACK_ROWS` duplicated once with `aria-hidden`); `#showcase` tab views (`verify`/`replay`/`memory`) are built from generated report, cassette and approval data (`setupHeroTerminal` renders the hero terminal for `cairn demo`; `setupShowcase` wires the showcase tabs); `ui/verifier.js` mirrors `src/cairn/verify.py` and is checked against the Python verifier on every preset by `tests/test_ui.py`. Python remains the enforcement point. `ui/privacy.html` plus `ui/privacy.js` (reveal-only) document privacy and security under the same CSP with no storage or network use. `.github/workflows/pages.yml` deploys `ui/` from `main`; `docs/AUDIT.md` records the UI design, competitive sources, browser checks and verification log.
 
 ### UI motion, connectors and accessibility
 
@@ -131,9 +146,9 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 
 ## Demo repository and evals
 
-`fixtures/demo_repo/build.py` creates a deterministic multi-file git repository with fixed content, author/committer dates and LF bytes; it returns the SHAs of three planted regressions (`bad_deploy`, `slow_query`, `disk_full`). Telemetry fixtures in `fixtures/telemetry/` correspond to those regressions, and `fixtures/memory/` holds the isolated incident note used during evals.
+`fixtures/demo_repo/build.py` creates a deterministic multi-file git repository with fixed content, author/committer dates and LF bytes; it returns the SHAs of three planted regressions (`bad_deploy`, `slow_query`, `disk_full`). Telemetry fixtures in `fixtures/telemetry/` correspond to those regressions, `fixtures/ci/failed-workflow/logs.txt` is the synthetic failed-workflow sample (with human-only `run.json` metadata), and `fixtures/memory/` holds the isolated incident note used during evals.
 
-`evals/runner.py` builds the repository once per run, executes each cassette in isolation, and scores required keywords, exact planted commit/path/symbol, and code-tool evidence. Any failure or stale cassette fails the gate.
+`evals/runner.py` builds the repository once per run, executes each cassette in isolation, and scores required keywords, exact planted commit/path/symbol, and code-tool evidence. The dataset has four cases: `bad_deploy`, `slow_query`, `disk_full` and `ci_test_failure` (the last uses `Case.source_dir` with the `files` connector). Any failure or stale cassette fails the gate, and the scorecard includes per-case tokens, cost, wall time, step p50/p95 and the memory-precision dimension.
 
 ## Invariants worth preserving
 

@@ -1,8 +1,10 @@
 # Cairn
 
-> Grounded incident investigation for git-backed services. Every claim quotes a tool result, memory only comes from an approved grounded report, and causal claims name a real commit/path/symbol.
+> AI-powered CI failure investigator for developers and platform engineers using GitHub Actions. When a workflow fails, Cairn collects job logs, recent commits, changed files and relevant test output, correlates the failure with code changes, checks alternatives, validates the evidence and reports what failed, why, what changed, the supporting evidence and what remains uncertain.
 
-Cairn is a small, dependency-light Python harness (only `pydantic` at runtime) with a CLI (`cairn triage / verify / remember / memory / forget / bench`) and a read-only tool layer over telemetry and git history. Start with the README; it contains the quickstart, offline replay demo, grounding contract, memory rules and benchmark honesty note.
+Cairn is a small, dependency-light, read-only Python CLI (only `pydantic` at runtime) that verifies the evidence behind its conclusions. Every evidence item quotes an exact substring of a read-only tool that actually ran; every causal claim names a real commit/path/symbol re-checked against the transcript and git. It is not a GitHub App and makes no GitHub API calls.
+
+Start with the [README](https://github.com/mahekmee/triage-agent/blob/main/README.md): five-second answers, the 64-second demo GIF, quick start (`pipx install "git+https://github.com/mahekmee/triage-agent.git"` then `cairn demo`), an example report and the GitHub Actions integration.
 
 ## Core invariant
 
@@ -10,23 +12,30 @@ No claim without a quote, no memory without a grounded report, no causal claim w
 
 ## Quick links
 
-- [README.md](https://github.com/mahekmee/triage-agent/blob/main/README.md): quickstart, CLI reference, configuration, security and scope
+- [README.md](https://github.com/mahekmee/triage-agent/blob/main/README.md): positioning, quick start, Actions example, sample report, evidence verification, privacy/security, architecture and CLI reference
+- [docs/QUICKSTART.md](https://github.com/mahekmee/triage-agent/blob/main/docs/QUICKSTART.md): install, run the offline sample, re-verify it, try a live investigation, use it in GitHub Actions
+- [docs/DEMO.md](https://github.com/mahekmee/triage-agent/blob/main/docs/DEMO.md): 60–90 second demo scene script, reproduction and truthfulness notes
+- [docs/EVIDENCE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/EVIDENCE.md): report schema, verifier rules, tamper walkthrough, limits of verification
+- [docs/PROVIDERS.md](https://github.com/mahekmee/triage-agent/blob/main/docs/PROVIDERS.md): Anthropic, OpenAI-compatible endpoints, URL rules, budgets, record/replay
+- [docs/DATA.md](https://github.com/mahekmee/triage-agent/blob/main/docs/DATA.md): data flow, what a live model call sends, local artifacts, secrets, static site
+- [examples/github-actions/failed-workflow-triage.yml](https://github.com/mahekmee/triage-agent/blob/main/examples/github-actions/failed-workflow-triage.yml): investigate a failed workflow via `workflow_run` and `gh run view --log-failed`
 - [SKILL.md](https://github.com/mahekmee/triage-agent/blob/main/SKILL.md): instructions for coding agents that want to install or use Cairn
 - [docs/ARCHITECTURE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/ARCHITECTURE.md): run flow, seams and invariants
 - [docs/AUDIT.md](https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md): release audit, plan matrix, security hardening and verification log
-- [ui/index.html](https://github.com/mahekmee/triage-agent/blob/main/ui/index.html): self-contained static demo (live verifier mirror, evidence highlights, benchmark scorecard, comparison bar chart, stack marquee, showcase and memory ledger)
-- [ui/privacy.html](https://github.com/mahekmee/triage-agent/blob/main/ui/privacy.html): privacy and security page (static site, data flow, security model, limits, disclosure)
-- [SECURITY.md](https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md): threat model and reporting
+- [ROADMAP.md](https://github.com/mahekmee/triage-agent/blob/main/ROADMAP.md): where help is most useful
+- [ui/index.html](https://github.com/mahekmee/triage-agent/blob/main/ui/index.html): static demo with the embedded GIF, four-step journey, verifier mirror, benchmark scorecard and showcase
+- [ui/privacy.html](https://github.com/mahekmee/triage-agent/blob/main/ui/privacy.html): privacy and security page
+- [SECURITY.md](https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md): threat model and private reporting
 - [CONTRIBUTING.md](https://github.com/mahekmee/triage-agent/blob/main/CONTRIBUTING.md): development rules and change workflow
 - [CHANGELOG.md](https://github.com/mahekmee/triage-agent/blob/main/CHANGELOG.md): release history
-- [examples/github-actions/incident-triage.yml](https://github.com/mahekmee/triage-agent/blob/main/examples/github-actions/incident-triage.yml): example workflow for `incident` issues
 
 ## Commands
 
-- `cairn triage <alert...>`: investigate one alert with read-only telemetry and git tools; requires a live provider or `--replay`; `--save-report`/`--save-transcript` capture artifacts for standalone verification
-- `cairn verify --report FILE --transcript FILE [--repo PATH] [--format text|json]`: re-run grounding verification over a saved report/transcript, optionally proving the causal commit/path/symbol against git
+- `cairn demo [--repo PATH] [--format json|markdown] [--quiet] [--save-report PATH] [--save-transcript PATH]`: build the deterministic demo repository, investigate the synthetic failed-workflow sample offline and print the verified report (no model, key or network)
+- `cairn triage <task...>`: investigate a real failure with a configured live provider or `--replay`; `--repo`, `--source-dir` / `--fixture`, `--memory-dir`, `--save-report`, `--save-transcript`
+- `cairn verify --report FILE --transcript FILE [--repo PATH] [--format text|json]`: re-run grounding verification offline, optionally proving the causal commit/path/symbol against git
 - `cairn remember --report FILE --approved-by NAME`: write an approved, grounded `INC-NNN.md` record embedding the canonical report and hash
-- `cairn memory [query...] [--verify] [--why]`: list, search, explain or revalidate incident memory including report-hash and index binding
+- `cairn memory [query...] [--verify] [--why]`: list, search, explain or revalidate incident memory
 - `cairn forget <id>`: delete one incident note and refresh the derived index
 - `cairn bench`: run the deterministic scorecard and eval gate
 
@@ -36,12 +45,12 @@ No claim without a quote, no memory without a grounded report, no causal claim w
 ruff check .
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -q
 python scripts/build_ui_data.py --check
-python evals/runner.py
+python evals/runner.py          # PASSED 4/4 (100%)
 python scripts/verify.py
 ```
 
-No network or API key is needed for tests, replay, the static UI data check or evals. `ui/data.js` is generated deterministically from real offline replay runs. The bundled cassettes are deterministic scripted benchmarks, not live-model recordings. `tests/test_ui.py` checks Python/Node verifier parity when `node` is installed (CI runs it); `tests/test_security.py` includes two symlink tests that require symlink privilege (Windows skips them, Linux CI runs them).
+No network or API key is needed for `cairn demo`, tests, replay, the static UI data check or evals. `ui/data.js` is generated deterministically from the real offline runs and the `ci_test_failure` showcase. The bundled cassettes are deterministic scripted benchmarks against real read-only tools, not live-model recordings; the demo and its GIF are labeled the same way. `tests/test_ui.py` checks Python/Node verifier parity when `node` is installed (CI runs it); some symlink tests need symlink privilege (Windows skips them, Linux CI runs them).
 
-## Static UI
+## Static UI and demo
 
-Open `ui/index.html` directly or run `python -m http.server 8000 -d ui`; `ui/privacy.html` is the standalone privacy and security page. Both pages have a strict CSP, no inline scripts/styles/handlers, no external fonts or requests, and render all generated text with `textContent`. A home-screen benchmark strip surfaces the six-peer comparison, proof counts and stated gaps above the fold; the landscape section pairs the sourced matrix with a six-capability comparison bar chart; a two-row stack marquee, an interactive verify/replay/memory showcase card and a full-bleed closing CTA complete the page. Reveals, proof reel, stack marquee, benchmark bars, code lines/caret, closing contours, shimmer, count-up stats, flow connectors and FAQ motion are all static (marquee wrapped, duplicates and caret hidden) under `prefers-reduced-motion`. It is a demo mirror of the Python verifier, not a replacement for it.
+Open `ui/index.html` directly or run `python -m http.server 8000 -d ui`; `ui/privacy.html` is the standalone privacy and security page. Both pages have a strict CSP, no inline scripts/styles/handlers, no external fonts or requests, and render all generated text with `textContent`. The homepage hero answers what Cairn is, who it is for and why it differs in five seconds; `#journey` shows the four-step CI journey and the 64-second product demo GIF (`ui/assets/cairn-demo.gif`, a scripted deterministic offline replay of the synthetic failed-workflow sample, not a live-model recording). The demo is a mirror of the Python verifier, not a replacement for it.

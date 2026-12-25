@@ -24,12 +24,20 @@ No API key is required for the test suite, linter or eval gate: they run offline
 
 ```bash
 ruff check .
-pytest -q                 # unit, behavioral, CLI and eval tests
-python evals/runner.py    # readable eval gate, must be 3/3
-python scripts/verify.py  # runs all three offline from a clean environment
+pytest -q                 # unit, behavioral, CLI, demo and eval tests
+python evals/runner.py    # readable eval gate, must be PASSED 4/4 (100%)
+python scripts/build_ui_data.py --check   # generated UI data is fresh
+python scripts/verify.py  # runs lint, tests, UI-data check and evals offline
 ```
 
 The same checks run in CI on Python 3.11 and 3.12. If an unrelated ambient pytest plugin causes collection errors locally, isolate the environment with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -q` (or let `scripts/verify.py` handle it).
+
+## Working on the demo and docs
+
+- `cairn demo` (or `python scripts/demo.py`) runs the bundled synthetic failed-workflow sample offline. It uses `fixtures/ci/failed-workflow/logs.txt`, the deterministic demo repository from `fixtures/demo_repo/build.py`, and `evals/cassettes/ci_test_failure.json`. After changing the demo task, prompt, tools, fixtures or cassette, run `python scripts/build_cassettes.py` and `python scripts/build_ui_data.py`.
+- `python scripts/build_demo_media.py` regenerates `ui/assets/cairn-demo.gif` from a real offline demo run plus a fresh `verify_report` pass. It needs Pillow and a local TrueType font and is not run in CI; the committed GIF is checked by `tests/test_ui.py` (dimensions, at least 12 frames, 60–90 s, under 2 MB).
+- Keep the honesty labels on the demo, GIF and benchmark: scripted deterministic offline replay of a synthetic sample — not a live-model recording and not a real GitHub Actions run. `docs/DEMO.md` records the scene script and regeneration command.
+- Keep the docs' sample report verbatim in sync with `cairn demo --quiet --format markdown`; `README.md` and `docs/EVIDENCE.md` quote it.
 
 ## The rules that matter
 
@@ -38,7 +46,7 @@ The same checks run in CI on Python 3.11 and 3.12. If an unrelated ambient pytes
 - **Keep code tools read-only and sandboxed.** No shell execution for git; use argv lists, timeouts, bounded output and relative-path validation. Do not return author names or emails in code-tool output.
 - **Keep agent output untrusted.** Model output is schema-validated and grounding-verified before it becomes a report or memory. Do not add a path that bypasses either check.
 - **Blameless records.** Incident memory rejects explicit blame and identifying language; keep reports focused on systems and contributing factors.
-- **No autonomous remediation.** The agent proposes a fix; a human approves and acts.
+- **Keep the public claim truthful.** Cairn is a read-only CLI, not a GitHub App, and has no native GitHub or other vendor API integration. GitHub Actions usage is plain CLI steps (`workflow_run`, `gh run view --log-failed`, `--source-dir`). Do not present the scripted demo, GIF or benchmark as live-model recordings or real Actions runs.
 
 ## Common changes
 

@@ -1,0 +1,112 @@
+name: Bug report
+description: Report something that is broken or unclear in Cairn (not a security vulnerability).
+title: "[bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem.
+
+        **Do not report security vulnerabilities here.** Follow [SECURITY.md](https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md) and open a private advisory instead.
+
+        **Never paste secrets, API keys, tokens or unredacted production logs.** Redact paths, hostnames, customer data and anything sensitive before sharing output. If you can still reproduce with the synthetic `cairn demo` sample, prefer that.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I am not reporting a security vulnerability here (I will use SECURITY.md instead).
+          required: true
+        - label: I removed secrets, API keys and sensitive production data from everything below.
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is affected?
+      options:
+        - cairn demo (offline sample)
+        - cairn triage (live investigation)
+        - cairn verify (standalone verification)
+        - cairn remember / memory / forget
+        - GitHub Actions example workflow
+        - Static website (ui/)
+        - Docs or install instructions
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the actual behavior, including the exact command and any error message.
+      placeholder: I ran `cairn ...` and got ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      placeholder: I expected ...
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence that shows the problem. For the offline demo these three commands are usually enough.
+      value: |
+        1. Install:
+           ```bash
+           pipx install "git+https://github.com/mahekmee/triage-agent.git"
+           ```
+        2. Run:
+           ```bash
+           cairn demo
+           ```
+        3. Observe:
+           ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Cairn version / commit
+      description: Output of `pip show cairn-agent` (version) and the git commit if installed from a clone.
+      placeholder: "0.2.0 / commit abc1234"
+    validations:
+      required: true
+  - type: input
+    id: os-python
+    attributes:
+      label: OS, shell and Python version
+      description: Output of `python --version` and, if relevant, `git --version`.
+      placeholder: "Windows 11, PowerShell 7, Python 3.12.4"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How were you running Cairn?
+      options:
+        - cairn demo (offline, no model)
+        - --replay (offline cassette)
+        - Live Anthropic provider
+        - Live OpenAI-compatible provider
+        - From a source checkout (scripts/demo.py, scripts/verify.py)
+        - GitHub Actions example workflow
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output (redacted)
+      description: Paste redacted stdout/stderr, trace excerpts or report JSON. Do not include API keys or unredacted production data.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Workarounds tried, related issues or context that helps.
