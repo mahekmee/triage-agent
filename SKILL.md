@@ -40,7 +40,7 @@ Use `--quiet` to print only the report. Add `--save-report report.json --save-tr
 
 ## Static UI and security
 
-`ui/index.html` is a static demo built from the real replay: a home-screen competitive benchmark strip (proof cards, proof reel, peer systems, stated gaps), a live browser mirror of the grounding verifier (grounded plus four tampered presets, editable fields), highlighted evidence excerpts, the benchmark scorecard, a sourced competitive matrix and an approved/stale memory ledger. Regenerate with `python scripts/build_ui_data.py` and check with `--check`. It makes no external requests and has a strict CSP.
+`ui/index.html` is a static demo built from the real replay: a home-screen competitive benchmark strip (proof cards, proof reel, peer systems, stated gaps), a two-row stack marquee (no pause button), a live browser mirror of the grounding verifier (grounded plus four tampered presets, editable fields), highlighted evidence excerpts, the benchmark scorecard, a sourced competitive matrix with a six-capability bar chart, an approved/stale memory ledger, an interactive verify/replay/memory showcase card and a full-bleed closing CTA. `ui/privacy.html` is a standalone privacy and security page linked from the nav, security section and footer. Regenerate with `python scripts/build_ui_data.py` and check with `--check`. Both pages make no external requests, set no cookies or storage and ship a strict CSP.
 
 - `git` subprocesses use a scrubbed environment, literal pathspecs, a timeout and bounded output; `read_file`, telemetry, memory and provider responses are size-bounded; path, symlink, NUL and drive/UNC escapes are refused.
 - Non-loopback provider endpoints must use HTTPS (or explicitly `CAIRN_ALLOW_INSECURE_HTTP=1`); redirects are refused; cassettes are schema-validated and size-capped.
@@ -89,5 +89,6 @@ Records are Markdown (`INC-NNN.md`) with frontmatter: approver, approval timesta
 - `README.md`: full CLI, configuration and security notes
 - `docs/ARCHITECTURE.md`: run flow and seams
 - `docs/AUDIT.md`: release audit, security hardening table and verification log
-- `ui/index.html`: static demo workbench, scorecard and memory ledger (no network)
+- `ui/index.html`: static demo workbench, scorecard, showcase and closing CTA (no network)
+- `ui/privacy.html`: standalone privacy and security page (no cookies, storage or network)
 - `evals/runner.py`: deterministic benchmark scorecard and eval gate

@@ -5,7 +5,7 @@
 [![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-185-brightgreen)
+![Tests](https://img.shields.io/badge/tests-188-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-3%2F3-success)
 
 > **Core invariant:** no claim without a quote, no memory without a grounded report, no causal claim without a change.
@@ -14,7 +14,7 @@ Cairn is a small, dependency-light harness for a 20–30 person engineering team
 
 The package is `cairn-agent` (module `cairn`, console script `cairn`). The repository is still hosted at [github.com/mahekmee/triage-agent](https://github.com/mahekmee/triage-agent); rename the project URL when the repository itself is renamed.
 
-A self-contained static demo lives in [`ui/`](ui/): it runs a live browser mirror of the verifier on the real replay transcript, shows the evidence highlights, benchmark scorecard, a home-screen competitive benchmark strip and approval-gated memory ledger. [`docs/AUDIT.md`](docs/AUDIT.md) records the release audit, security hardening and verification log.
+A self-contained static demo lives in [`ui/`](ui/): it runs a live browser mirror of the verifier on the real replay transcript, shows the evidence highlights, benchmark scorecard, a home-screen competitive benchmark strip, a comparison bar chart, an interactive verify/replay/memory walkthrough and approval-gated memory ledger, plus a standalone [privacy & security page](ui/privacy.html). [`docs/AUDIT.md`](docs/AUDIT.md) records the release audit, security hardening and verification log.
 
 ---
 
@@ -216,21 +216,25 @@ cairn triage --record /tmp/disk_full.json --repo .demo-repo \
 - **Live verifier workbench** — a browser mirror of `src/cairn/verify.py` runs on the actual tool outputs from the `disk_full` replay. Pick a grounded preset or one of four tampered reports (paraphrased quote, fabricated commit, wrong symbol, uncited memory), edit the fields and watch the verdict change. Python `verify.py` remains the enforcement point; `tests/test_ui.py` checks that both produce identical errors on every preset.
 - **Evidence strip, scorecard and memory ledger** — quotes are highlighted inside the exact tool output they came from; benchmark totals are computed from `evals/runner.py`; the approved note is written from the replay report with an approver, report SHA-256 and git revalidation, alongside a deliberately stale commit rejection and ranked prior-note retrieval.
 - **Home benchmark strip** - directly below the hero, `#home-benchmark` surfaces the comparison without a scroll: four proof cards (`1/1`, `4/4`, `3/3`, `1/1`) derived from the generated verifier, replay and memory runs; a proof reel; the six peer systems; the capabilities Cairn deliberately leaves open; the review date and the public-claims disclosure; and a link to the full matrix.
+- **Stack marquee** - below the stats strip, `#stack` scrolls two opposite rows of monochrome type through the actual stack pieces, telemetry formats and model paths supported in this repository. It labels itself honestly ("No customer logos yet"); there are no pause controls, invented customer marks or third-party links. Each track group spans at least the viewport (`min-width: 100vw`) so the duplicated loop copy never shares the screen with the first.
 - **Why Cairn** - a concise explanation of the missing layer: execution platforms isolate compute, while Cairn grounds every claim in the tool transcript and keeps approval-gated, revalidatable incident memory. The flow steps are joined by an SVG connector layer drawn from the live layout.
-- **Competitive benchmark** - a capability matrix against hosted AI SRE platforms (incident.io Investigations, Resolve.ai, Traversal, Rootly Atlas, NeuBird) and the open-source HolmesGPT agent, based on their public pages reviewed 2026-12-24. It states plainly where Cairn is `no` (live integrations, alerting, autonomous remediation), labels every cell as a public claim rather than a hands-on test, and pairs the matrix with proof counts derived from the verifier presets, replay scorecard and memory ledger. Sources and findings are recorded in [`docs/AUDIT.md`](docs/AUDIT.md#competitive-benchmark).
-- **Accessible FAQ and restrained motion** - the six-question FAQ is a button/region accordion with a CSS grid fold that still works without JavaScript. Section reveals, chip pops, a pause-on-hover/focus proof reel, a slow cadence shimmer, count-up stats, a status toast and the flow connectors respect `prefers-reduced-motion`: everything becomes static and fully visible when motion is reduced.
+- **Competitive benchmark** - a capability matrix against hosted AI SRE platforms (incident.io Investigations, Resolve.ai, Traversal, Rootly Atlas, NeuBird) and the open-source HolmesGPT agent, based on their public pages reviewed 2026-12-24. It states plainly where Cairn is `no` (live integrations, alerting, autonomous remediation), labels every cell as a public claim rather than a hands-on test, and pairs the matrix with proof counts derived from the verifier presets, replay scorecard and memory ledger. Before the matrix, a comparison card condenses the same six capabilities into monochrome segmented bars for Cairn, each hosted peer as a labeled category read, and HolmesGPT, drawn directly from `data.landscape.matrix` with a capability key and footnote. It never copies peer claims or invents numbers. Sources and findings are recorded in [`docs/AUDIT.md`](docs/AUDIT.md#competitive-benchmark).
+- **Showcase and closing** - after the FAQ, `#showcase` is a background-image feature card with `verify`, `replay` and `memory` tabs whose code-panel lines come from generated report, cassette and approval data. `#adopt` closes the page with a full-bleed topographic contour field, "That's the whole harness. No frills. Just proof.", and GitHub plus privacy CTAs.
+- **Privacy & security page** - `ui/privacy.html` (with reveal-only `ui/privacy.js`) is linked from the primary nav, the `#security` section and the footer. It covers this static site, your data in Cairn, the security model, limits and non-goals, and private vulnerability disclosure, under the same strict CSP with no cookies, analytics or external requests. `tests/test_ui.py` checks it independently.
+- **Accessible FAQ and restrained motion** - the six-question FAQ is a button/region accordion with a CSS grid fold that still works without JavaScript. Section reveals, chip pops, a pause-on-hover/focus proof reel, the stack marquee (no pause button), benchmark bar growth, showcase code-line reveals with a blinking caret, slow drifting closing contours, a slow cadence shimmer, count-up stats, a status toast and the flow connectors all respect `prefers-reduced-motion`: the marquee stops and wraps, duplicate tracks hide, the caret and contours stop, and everything becomes static and fully visible when motion is reduced.
 
 ```bash
 python -m http.server 8000 -d ui    # then open http://127.0.0.1:8000/
+# privacy page: http://127.0.0.1:8000/privacy.html
 # or open ui/index.html directly; it makes no external requests
 python scripts/build_ui_data.py     # regenerate ui/data.js after changing the demo
 python scripts/build_ui_data.py --check
 python scripts/build_ui_background.py  # optional: regenerate the local backdrop (Pillow + numpy)
 ```
 
-The page uses an original, locally generated monochrome landscape backdrop with a fixed dark scrim, frosted-glass header and cards, serif display headings and neutral sans/mono text; no color accent beyond semantic pass/fail green/red.
+The pages use an original, locally generated monochrome landscape backdrop with a fixed dark scrim, frosted-glass header and cards, serif display headings and neutral sans/mono text; no color accent beyond semantic pass/fail green/red.
 
-`ui/data.js` is deterministic (no wall-clock timestamps or temp paths) and is checked for freshness in tests, CI and `scripts/verify.py`. The page ships a strict Content-Security-Policy meta (`default-src 'none'; script-src 'self'; style-src 'self'; ...; connect-src 'none'`), no inline scripts/styles/handlers, no external fonts or requests, and renders all generated content with `textContent` rather than HTML injection. `.github/workflows/pages.yml` deploys `ui/` to GitHub Pages from `main`; enable **Settings → Pages → GitHub Actions** once in the repository. The demo calls no live model, and the UI is not a server or a replacement for the Python verifier.
+`ui/data.js` is deterministic (no wall-clock timestamps or temp paths) and is checked for freshness in tests, CI and `scripts/verify.py`. Both `ui/index.html` and `ui/privacy.html` ship a strict Content-Security-Policy meta (`default-src 'none'; script-src 'self'; style-src 'self'; ...; connect-src 'none'`), no inline scripts/styles/handlers, no external fonts or requests, and render all generated content with `textContent` rather than HTML injection. `.github/workflows/pages.yml` deploys `ui/` to GitHub Pages from `main`; enable **Settings → Pages → GitHub Actions** once in the repository. The demo calls no live model, and the UI is not a server or a replacement for the Python verifier.
 
 ### Security hardening
 
@@ -475,7 +479,7 @@ fixtures/
 evals/             dataset, scorer, scorecard, gate, scripted cassettes
 scripts/           cassette + UI-data generation and verify.py reproducible checks
 examples/          example GitHub Actions incident-triage workflow
-ui/                static demo page, verifier mirror, generated data.js and favicon
+ui/                static demo, privacy page, verifier mirror, generated data.js and favicon
 tests/             unit, behavioral, CLI, security, UI and offline tests
 incidents/         default incident memory directory (one example note)
 docs/              architecture deep-dive + release audit (AUDIT.md)
