@@ -1200,23 +1200,9 @@
     var rowA = byId("stack-marquee-row-a");
     var rowB = byId("stack-marquee-row-b");
     var marquee = byId("stack-marquee");
-    var toggle = byId("stack-marquee-toggle");
     if (!rowA || !rowB || !marquee) return;
     buildStackRow(rowA, STACK_ROWS[0]);
     buildStackRow(rowB, STACK_ROWS[1]);
-
-    var userPaused = false;
-    if (toggle) {
-      toggle.addEventListener("click", function () {
-        userPaused = !userPaused;
-        marquee.classList.toggle("is-paused", userPaused);
-        toggle.setAttribute("aria-pressed", userPaused ? "true" : "false");
-        toggle.setAttribute(
-          "aria-label",
-          (userPaused ? "Play" : "Pause") + " stack marquee"
-        );
-      });
-    }
 
     if (!window.IntersectionObserver) {
       marquee.classList.add("in");

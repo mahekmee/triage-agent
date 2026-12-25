@@ -136,7 +136,7 @@ Files:
 
 - `ui/index.html` — static page; sections in order: hero replay terminal
   (with "Compare the field" CTA), home benchmark strip `#home-benchmark`, stats
-  strip, stack marquee `#stack` ("No customer logos yet", pause control),
+  strip, stack marquee `#stack` ("No customer logos yet", no pause control),
   why/flow (with static `#flow-connectors` SVG inside `.flow-wrap`), verifier
   workbench, benchmark scorecard, competitive landscape benchmark `#landscape`
   (statement, comparison bar chart `#bench-rows`, proof counts, matrix, peer
@@ -256,10 +256,12 @@ field" links here, and a "Full matrix" link continues to `#landscape`.
 
 Beneath the stats strip, `#stack` (`setupStackMarquee`) builds two
 opposite-scrolling rows from local `STACK_ROWS` — stack pieces, file formats and
-model paths actually present in this repository — duplicated once with
+model paths actually present in this repository - duplicated once with
 `aria-hidden="true"` for a seamless loop. It carries the honest note "No customer
-logos yet" and a pause/resume button (`aria-pressed`), and its CSS animation
-runs only while the strip is in view.
+logos yet" and has no pause button; its CSS animation runs only while the strip
+is in view, and each group spans at least the viewport (`min-width: 100vw`,
+reset to `min-width: 0` under reduced motion) so the duplicated group never
+shows beside the first on wide screens.
 
 After the FAQ, `#showcase` (`setupShowcase`) is a background-image feature card
 with `verify`, `replay` and `memory` tabs. Code-panel lines are generated at
@@ -313,9 +315,10 @@ Browser checks performed during this audit (headless Edge/Chromium):
   values unchanged.
 - Stack marquee: 9 unique marks per row duplicated once (`aria-hidden="true"`),
   18 `.stack-mark` nodes per row; computed animation `stack-marquee-scroll` runs
-  46 s normal on row A and reverse on row B; the toggle sets
-  `aria-pressed="true"`, relabels to "Play stack marquee", and computes
-  `animation-play-state: paused` on both rows; resuming restores `running`.
+  46 s normal on row A and reverse on row B; each `.stack-marquee-group` is at
+  least 1440 px wide at a 1440 px viewport so only one copy of the row is visible
+  at a time; no pause toggle exists in the markup, and hover/focus still pauses
+  the animation while the strip is in view.
 - Comparison chart: 3 group labels ("In-repo proof", "Hosted AI SRE · category
   read", "Open-source SRE agent"), 7 rows (Cairn, 5 hosted peers, HolmesGPT),
   6 segments per row; computed readouts are `5/6` for Cairn and `1/6` for each
@@ -348,9 +351,9 @@ from an unmerged branch. PR #10 was merged on 2026-12-24 (`b89ded4`). PR #13
 sourced benchmark, product-gap fixes and home benchmark/motion changes; PR #14
 (`fix/codeql-action-v4`) merged on 2026-12-25 (`2c935a1`), bumping both CodeQL
 action steps to v4.39.7 and superseding Dependabot PRs #12 and #4. The follow-up
-PR on `feat/ui-showcase-privacy` carries the stack marquee, comparison chart,
-showcase, closing CTA and privacy page; it is left open for maintainer review
-and is not merged by this pass. PR #1 was merged on 2026-12-23 (`882e225`,
+PR on `feat/ui-showcase-privacy` (PR #15) carries the stack marquee, comparison
+chart, showcase, closing CTA and privacy page; it is left open for maintainer
+review and is not merged by this pass. PR #1 was merged on 2026-12-23 (`882e225`,
 containing the rename/code-intelligence commit `f263236`).
 
 ---

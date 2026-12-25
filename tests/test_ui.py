@@ -238,7 +238,6 @@ def test_app_script_uses_existing_ids() -> None:
         "flow-connectors",
         "toast",
         "stack-marquee",
-        "stack-marquee-toggle",
         "stack-marquee-row-a",
         "stack-marquee-row-b",
         "bench-rows",
@@ -354,7 +353,15 @@ def test_ui_index_new_sections_and_presentation_hooks() -> None:
 
     assert "setupStackMarquee" in app and "setupBenchChart" in app and "setupShowcase" in app
     assert "STACK_ROWS" in app and "landscape.matrix" in app
+    assert "stack-marquee-toggle" not in html
+    assert "marquee-toggle" not in html
+    assert "marquee-toggle" not in app
+    assert "marquee-toggle" not in styles
+    assert "is-paused" not in app
+    assert ".stack-marquee.is-paused" not in styles
     assert "@keyframes stack-marquee-scroll" in styles
+    assert "min-width: 100vw" in styles
+    assert "min-width: 0" in styles
     assert "@keyframes code-line-in" in styles
     assert "@keyframes contours-drift" in styles
     assert ".bench-bar" in styles and ".stack-mark" in styles
