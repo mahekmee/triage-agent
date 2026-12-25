@@ -76,7 +76,7 @@
     return line;
   }
 
-  function setupShowcase() {
+  function setupHeroTerminal() {
     var showcase = data.showcase;
     var report = showcase.report || {};
     var terminal = byId("hero-terminal");
@@ -85,13 +85,16 @@
       clear(terminal);
       addTerminalLine(terminal, [
         ["$ ", "t-prompt"],
+        ["cairn demo", "t-cmd"],
+      ]);
+      var tools = Object.keys(data.verifier.tool_outputs).sort();
+      addTerminalLine(terminal, [
         [
-          'cairn triage "' + showcase.task + '" --replay evals/cassettes/' + showcase.case + ".json",
-          "t-cmd",
+          "  ↳ " + plural(tools.length, "read-only tool", "read-only tools") + ": " +
+            tools.join(" · "),
+          "t-dim",
         ],
       ]);
-      var tools = Object.keys(data.verifier.tool_outputs).sort().join(" · ");
-      addTerminalLine(terminal, [["  ↳ read-only tools: " + tools, "t-dim"]]);
       addTerminalLine(terminal, [
         [
           "  ✓ verify_report: " +
@@ -118,6 +121,16 @@
         var previous = String(report.past_context).split(":")[0];
         addTerminalLine(terminal, [
           ["  ✓ past_context: " + previous + " retrieved and cited", "t-ok"],
+        ]);
+      }
+      if (report.uncertainties && report.uncertainties.length) {
+        addTerminalLine(terminal, [
+          [
+            "  ✓ uncertainties: " +
+              plural(report.uncertainties.length, "open question", "open questions") +
+              " stated",
+            "t-ok",
+          ],
         ]);
       }
       addTerminalLine(terminal, [
@@ -1058,11 +1071,20 @@
     if (prior) {
       verifyLines.push(["✓ past_context  " + prior + " cited from memory", "ok"]);
     }
+    if (report.uncertainties && report.uncertainties.length) {
+      verifyLines.push([
+        "✓ uncertainties  " +
+          plural(report.uncertainties.length, "open question", "open questions") +
+          " stated",
+        "ok",
+      ]);
+    }
     verifyLines.push([
       "PASS · " + evidence.length + " quotes · commit, path and symbol grounded",
       "accent",
     ]);
 
+    var replayCase = showcase.case || "ci_test_failure";
     return {
       verify: {
         file: ".cairn/verify.json",
@@ -1070,14 +1092,15 @@
         lines: verifyLines,
       },
       replay: {
-        file: "evals/cassettes/" + (showcase.case || "disk_full") + ".json",
+        file: "evals/cassettes/" + replayCase + ".json",
         status: "offline",
         lines: [
+          ["$ cairn demo", "cmd"],
           [
-            '$ cairn triage "…" --replay evals/cassettes/' +
-              (showcase.case || "disk_full") +
+            "→ sample: failed-workflow/logs.txt · replay evals/cassettes/" +
+              replayCase +
               ".json",
-            "cmd",
+            "dim",
           ],
           ["→ read-only tools: " + tools.join(" · "), "dim"],
           [
@@ -1508,7 +1531,7 @@
   }
 
   function init() {
-    setupShowcase();
+    setupHeroTerminal();
     setupVerifier();
     setupEvidence();
     setupBenchmark();

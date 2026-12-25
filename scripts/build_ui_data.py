@@ -43,8 +43,9 @@ from cairn.providers import MockProvider  # noqa: E402
 from cairn.types import Budget  # noqa: E402
 from cairn.verify import verify_report  # noqa: E402
 
+FIXTURES = ROOT / "fixtures"
 CASSETTES = ROOT / "evals" / "cassettes"
-SHOWCASE = "disk_full"
+SHOWCASE = "ci_test_failure"
 
 
 def _tool_outputs(result) -> dict[str, list[str]]:
@@ -58,7 +59,8 @@ def _replay_showcase(repo: Path, shas: dict[str, str]) -> tuple[dict, IncidentRe
         provider="mock",
         model="mock-model",
         repo_root=str(repo),
-        fixture_path=str(TELEMETRY / case.fixture),
+        fixture_path=str(TELEMETRY / case.fixture) if case.fixture else "",
+        source_dir=str(FIXTURES / case.source_dir) if case.source_dir else "",
         memory_dir=str(MEMORY),
         allowed_tools=DEFAULT_TOOLS,
         max_steps=case.max_steps,
@@ -210,7 +212,10 @@ def _memory_section(repo: Path, report: IncidentReport, placeholder: str) -> dic
             report,
             approved_by="alice",
             incidents_dir=tmp,
-            resolution="Roll back the LOG_DIR move and update logrotate to cover the new path.",
+            resolution=(
+                "Update ops/logrotate.conf to cover /data/ingest/logs, clear the "
+                "stale archives and rerun the ci workflow."
+            ),
             today=date(2026, 12, 24),
         )
         entries = load_entries(tmp)

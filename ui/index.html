@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="description" content="Cairn is an open-source, read-only incident investigation harness: every claim quotes a tool result, every causal claim names a real commit, and every memory is approved and revalidated.">
+  <meta name="description" content="Cairn is an AI-powered CI failure investigator for developers and platform engineers using GitHub Actions. It correlates failed workflows with code changes and verifies the evidence behind every conclusion.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#080808">
-  <title>Cairn — grounded incident investigation</title>
+  <title>Cairn — AI-powered CI failure investigator</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -23,6 +23,7 @@
         <span class="brand-tag mono">v0.2</span>
       </a>
       <nav class="nav" aria-label="Primary">
+        <a href="#journey">How it works</a>
         <a href="#why">Why</a>
         <a href="#verifier">Verifier</a>
         <a href="#benchmark">Benchmark</a>
@@ -41,12 +42,27 @@
   <main id="main">
     <section class="hero container" id="top" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> Grounded incident investigation for git-backed services</p>
-        <h1 id="hero-title">Your agent's incident report. <em>Proven, line by line.</em></h1>
-        <p class="lede">Cairn reads one alert, investigates with read-only telemetry and git tools, and reports the incident with verbatim evidence — including the commit, file and symbol that caused it when a code change is implicated.</p>
+        <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> CI failure investigator for GitHub Actions · read-only</p>
+        <h1 id="hero-title">CI failed. <em>Here's why, with proof.</em></h1>
+        <dl class="hero-answers" aria-label="What Cairn is, who it is for and why it is different">
+          <div class="hero-answer">
+            <dt>What is it?</dt>
+            <dd>An AI-powered CI failure investigator.</dd>
+          </div>
+          <div class="hero-answer">
+            <dt>Who is it for?</dt>
+            <dd>Developers and platform engineers using GitHub Actions.</dd>
+          </div>
+          <div class="hero-answer">
+            <dt>Why is it different?</dt>
+            <dd>It verifies the evidence behind its conclusions.</dd>
+          </div>
+        </dl>
+        <p class="lede">When a workflow fails, Cairn collects the job logs, recent commits, changed files and relevant test output, correlates the failure with code changes, checks alternatives, and validates the evidence. You get a report of what failed, why it may have failed, what remains uncertain, and the verbatim proof for every claim.</p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="#verifier">Try the grounding verifier</a>
-          <a class="btn" href="#benchmark">See the replay scorecard</a>
+          <a class="btn btn-primary" href="#journey">See how it works</a>
+          <a class="btn" href="#verifier">Try the grounding verifier</a>
+          <a class="btn" href="#benchmark">Run it offline</a>
           <a class="btn" href="#home-benchmark">Compare the field</a>
         </div>
         <p class="invariant-line">
@@ -56,15 +72,73 @@
         </p>
       </div>
 
-      <aside class="terminal-card" aria-label="Real deterministic replay result">
+      <aside class="terminal-card" aria-label="Deterministic CI failure replay result">
         <div class="terminal-head">
           <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span class="mono terminal-title">demo / disk_full</span>
+          <span class="mono terminal-title">demo / ci_test_failure</span>
           <span class="chip chip-green mono">replayed offline</span>
         </div>
         <div class="terminal-body" id="hero-terminal" role="log" aria-label="Replay trace"></div>
         <div class="terminal-stats" id="hero-terminal-stats"></div>
       </aside>
+    </section>
+
+    <section class="section journey" id="journey" aria-labelledby="journey-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">How it works</p>
+          <h2 id="journey-title">From a failed workflow <em>to a report you can check.</em></h2>
+          <p>Cairn runs locally or as a step in GitHub Actions. It is read-only: it investigates the failure and proposes a next step, but never applies a fix or changes your repository.</p>
+        </div>
+
+        <ol class="journey-grid">
+          <li class="card journey-step">
+            <span class="mono journey-index">01</span>
+            <h3>A GitHub workflow fails</h3>
+            <p class="journey-line">A test, build or deployment workflow fails.</p>
+            <p class="journey-sample mono">ci / test (3.12) → test_write_segment FAILED</p>
+          </li>
+          <li class="card journey-step">
+            <span class="mono journey-index">02</span>
+            <h3>Cairn collects context</h3>
+            <ul class="journey-list">
+              <li>Job logs</li>
+              <li>Recent commits</li>
+              <li>Changed files</li>
+              <li>Relevant test output</li>
+            </ul>
+          </li>
+          <li class="card journey-step">
+            <span class="mono journey-index">03</span>
+            <h3>Cairn investigates</h3>
+            <ul class="journey-list">
+              <li>Identifies the likely failure cause</li>
+              <li>Correlates code changes</li>
+              <li>Checks alternative explanations</li>
+              <li>Validates evidence</li>
+            </ul>
+          </li>
+          <li class="card journey-step journey-report">
+            <span class="mono journey-index">04</span>
+            <h3>Engineer receives a report</h3>
+            <p class="journey-badge mono">Evidence verified</p>
+            <ul class="journey-list">
+              <li>What failed</li>
+              <li>Why it may have failed</li>
+              <li>Which code changes are relevant</li>
+              <li>Evidence supporting each claim</li>
+              <li>What remains uncertain</li>
+            </ul>
+          </li>
+        </ol>
+
+        <figure class="demo-figure" data-reveal>
+          <img src="assets/cairn-demo.gif" width="960" height="600" loading="lazy" decoding="async" alt="Cairn product demo: a failed GitHub Actions test job is investigated offline, producing a report with verified quotes, causal change correlation and stated uncertainties.">
+          <figcaption>
+            <span class="mono">Scripted deterministic offline replay</span> of the synthetic failed-workflow sample in <code>fixtures/ci/failed-workflow</code> — not a live-model recording and not a real GitHub Actions run. No network and no API key. <a href="https://github.com/mahekmee/triage-agent/blob/main/docs/DEMO.md" target="_blank" rel="noopener noreferrer">Read the demo script and commands</a>.
+          </figcaption>
+        </figure>
+      </div>
     </section>
 
     <section class="section home-benchmark" id="home-benchmark" aria-labelledby="home-benchmark-title">
@@ -99,7 +173,7 @@
     <section class="stats-strip" aria-label="Project facts at a glance">
       <div class="container stats-grid">
         <div class="stat">
-          <strong id="stat-evals">3/3</strong>
+          <strong id="stat-evals">4/4</strong>
           <span>benchmark cases localized on a real git repo</span>
         </div>
         <div class="stat">
@@ -252,7 +326,7 @@
       <div class="section-head">
         <p class="kicker">03 / benchmark scorecard</p>
         <h2 id="benchmark-title">Replay it yourself. <em>No model key required.</em></h2>
-        <p>Cairn builds a deterministic git repository, plants three regressions and replays scripted cassettes through the real read-only tools. The gate fails on stale cassettes, ungrounded output, wrong localization or an incorrect memory citation.</p>
+        <p>Cairn builds a deterministic git repository, plants three regressions, reads a synthetic failed-workflow sample and replays four scripted cassettes through the real read-only tools. The gate fails on stale cassettes, ungrounded output, wrong localization or an incorrect memory citation.</p>
       </div>
 
       <div class="score-totals" id="scorecard-totals"></div>
@@ -410,7 +484,7 @@
             </h3>
             <div class="faq-panel" id="faq-panel-1" role="region" aria-labelledby="faq-toggle-1">
               <div class="faq-panel-inner">
-                <p>No. Cairn is the verification and memory layer that runs after an agent finishes. Run it inside any runner or CI job: it is read-only and needs Python 3.11+, git and one telemetry source.</p>
+                <p>No. Cairn investigates failed CI workflows; it does not run your tests or builds. Run it locally or as a step in GitHub Actions: it is read-only and needs Python 3.11+, git and one telemetry source. The bundled sample failed workflow runs completely offline with <span class="mono">cairn demo</span>.</p>
               </div>
             </div>
           </div>
@@ -430,7 +504,7 @@
             </h3>
             <div class="faq-panel" id="faq-panel-3" role="region" aria-labelledby="faq-toggle-3">
               <div class="faq-panel-inner">
-                <p>Not in the usual sense. The committed cassettes are scripted tool calls against real read-only git tools, not recordings of a model. They stabilize prompt, schema and telemetry regressions; the dataset is intentionally three cases, so use <span class="mono">--record</span> to extend it with real model runs.</p>
+                <p>Not in the usual sense. The committed cassettes are scripted tool calls against real read-only git tools, not recordings of a model. They stabilize prompt, schema and telemetry regressions; the dataset is intentionally four cases (three planted regressions plus a synthetic failed CI job), so use <span class="mono">--record</span> to extend it with real model runs.</p>
               </div>
             </div>
           </div>
@@ -474,7 +548,7 @@
           <img class="showcase-bg" src="assets/background.webp" alt="" width="2400" height="1350" loading="lazy" decoding="async">
           <div class="showcase-copy">
             <p class="kicker">Watch it work</p>
-            <h2 id="showcase-title">From alert to grounded report. <em>Checked at every step.</em></h2>
+            <h2 id="showcase-title">From failed workflow to grounded report. <em>Checked at every step.</em></h2>
             <p class="showcase-lede">The same contract runs in the CLI, the verifier and the memory ledger: quote what ran, name the change, and re-check it against git before it is remembered.</p>
           </div>
           <div class="showcase-tabs" role="group" aria-label="Choose a step to preview">
@@ -498,7 +572,7 @@
       <div class="container closing-inner">
         <p class="kicker">Read-only · local-first · MIT</p>
         <h2 id="adopt-title">That's the whole harness. <em>No frills. Just proof.</em></h2>
-        <p class="closing-sub">One alert in. One grounded report out. Your data stays on your machine.</p>
+        <p class="closing-sub">One failed workflow in. One grounded report out. Your data stays on your machine.</p>
         <div class="closing-actions">
           <a class="btn btn-primary btn-lg" href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">Get started on GitHub ↗</a>
           <a class="btn btn-lg" href="privacy.html">Privacy &amp; security</a>
@@ -512,7 +586,7 @@
       <div class="footer-brand">
         <img src="favicon.svg" alt="" width="20" height="20">
         <span class="mono">CAIRN</span>
-        <span class="footer-note">Grounded incident investigation. Read-only by construction.</span>
+        <span class="footer-note">CI failure investigation. Read-only by construction.</span>
       </div>
       <nav class="footer-links" aria-label="Project links">
         <a href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">GitHub</a>

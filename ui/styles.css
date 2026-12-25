@@ -1,4 +1,4 @@
-/* Cairn — grounded incident investigation.
+/* Cairn - AI-powered CI failure investigator with verified evidence.
    Monochrome dark editorial theme: near-black glass panels over an original
    grayscale landscape backdrop, serif display headings, clean sans body text,
    compact mono labels and semantic green/red reserved for verification state.
@@ -836,6 +836,181 @@ em {
 .gap-copy strong {
   color: var(--text);
   font-weight: 600;
+}
+
+.hero-answers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 22px;
+  padding: 0;
+}
+
+.hero-answer {
+  min-width: 0;
+  padding: 11px 13px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--glass-soft);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.hero-answer dt {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 5px;
+}
+
+.hero-answer dd {
+  margin: 0;
+  color: #e9e9e9;
+  font-size: 13px;
+  line-height: 1.42;
+}
+
+.journey {
+  border-top: 1px solid var(--line-soft);
+}
+
+.journey-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.journey-step {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 22px;
+}
+
+.journey-index {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--faint);
+  margin-bottom: 14px;
+}
+
+.journey-step h3 {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 21px;
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+  margin-bottom: 10px;
+}
+
+.journey-line {
+  color: #c4c4c4;
+  font-size: 13.5px;
+  line-height: 1.55;
+  margin-bottom: 10px;
+}
+
+.journey-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.journey-list li {
+  position: relative;
+  padding-left: 14px;
+  color: #c4c4c4;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.journey-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.58em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #7a7a7a;
+}
+
+.journey-sample {
+  margin: auto 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.journey-badge {
+  align-self: flex-start;
+  margin-bottom: 12px;
+  padding: 4px 9px;
+  border: 1px solid rgba(63, 185, 80, 0.34);
+  border-radius: 999px;
+  background: rgba(63, 185, 80, 0.08);
+  color: var(--green-soft);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.demo-figure {
+  margin: 26px 0 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 18px 46px rgba(0, 0, 0, 0.22);
+}
+
+.demo-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: #080808;
+}
+
+.demo-figure figcaption {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.demo-figure figcaption .mono {
+  color: #e2e2e2;
+}
+
+.demo-figure figcaption a {
+  color: #ededed;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.demo-figure figcaption code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: #d6d6d6;
 }
 
 .flow-wrap {
@@ -2993,6 +3168,14 @@ em {
     max-width: 720px;
   }
 
+  .journey-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hero-answers {
+    grid-template-columns: 1fr;
+  }
+
   .gap-answer,
   .memory-grid {
     grid-template-columns: 1fr;
@@ -3288,6 +3471,18 @@ em {
   .limit-card,
   .legal-contact-card {
     padding: 20px;
+  }
+
+  .journey-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .journey-step {
+    padding: 20px;
+  }
+
+  .demo-figure {
+    padding: 8px;
   }
 
   .backdrop {

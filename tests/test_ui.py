@@ -57,12 +57,20 @@ def test_ui_data_invariants() -> None:
     data = _load_data()
     showcase = data["showcase"]
     assert showcase["status"] == "ok"
+    assert showcase["case"] == "ci_test_failure"
     assert showcase["grounded"] is True
     assert showcase["steps"] == 6
     assert showcase["tool_calls"] == 5
-    assert len(showcase["evidence_checks"]) == 3
+    assert len(showcase["evidence_checks"]) == 4
     assert all(ev["verified"] and ev["excerpt"] for ev in showcase["evidence_checks"])
     assert showcase["planted_commit"] == showcase["report"]["causal_change"]["commit"]
+    assert showcase["report"]["causal_change"]["path"] == "src/ingest/config.py"
+    assert showcase["report"]["causal_change"]["symbol"] == "LOG_DIR"
+    assert showcase["report"]["past_context"] is None
+    assert len(showcase["report"]["uncertainties"]) == 2
+    assert any(ev["source"] == "query_logs" for ev in showcase["evidence_checks"])
+    assert any(ev["source"] == "show_change" for ev in showcase["evidence_checks"])
+    assert any(ev["source"] == "read_file" for ev in showcase["evidence_checks"])
 
     presets = data["verifier"]["presets"]
     assert [preset["id"] for preset in presets] == PRESET_IDS
@@ -83,9 +91,9 @@ def test_ui_data_invariants() -> None:
     assert data["memory"]["retrieved_prior"]
 
     totals = data["benchmark"]["totals"]
-    assert totals["cases"] == 3
-    assert totals["passed"] == 3
-    assert totals["memory_ok"] == 3
+    assert totals["cases"] == 4
+    assert totals["passed"] == 4
+    assert totals["memory_ok"] == 4
     assert "deterministic scripted" in data["benchmark"]["honesty_note"]
 
 
@@ -188,6 +196,105 @@ def test_ui_html_is_self_contained_and_locked_down() -> None:
         text = (UI / asset).read_text(encoding="utf-8")
         assert not re.search(r"https?://", text), f"{asset} references a URL"
         assert "@import" not in text
+
+
+def _gif_timing(path: Path) -> tuple[int, int, int, int]:
+    """Return (width, height, frame count, total duration ms) from a GIF."""
+    import struct
+
+    raw = path.read_bytes()
+    assert raw[:6] in (b"GIF87a", b"GIF89a")
+    width, height = struct.unpack("<HH", raw[6:10])
+    delays = [
+        struct.unpack("<H", raw[pos + 4 : pos + 6])[0] * 10
+        for pos in range(len(raw) - 7)
+        if raw[pos : pos + 3] == b"\x21\xf9\x04"
+    ]
+    return width, height, len(delays), sum(delays)
+
+
+def test_ui_homepage_answers_positioning_in_five_seconds() -> None:
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    assert "AI-powered CI failure investigator" in html
+    assert html.count('class="hero-answer"') == 3
+    assert '<dl class="hero-answers"' in html
+    for question, answer in (
+        ("What is it?", "An AI-powered CI failure investigator."),
+        ("Who is it for?", "Developers and platform engineers using GitHub Actions."),
+        ("Why is it different?", "It verifies the evidence behind its conclusions."),
+    ):
+        assert f"<dt>{question}</dt>" in html
+        assert f"<dd>{answer}</dd>" in html
+
+    meta = re.search(r'<meta name="description" content="([^"]+)"', html)
+    assert meta and "GitHub Actions" in meta.group(1)
+    assert "verifies the evidence" in meta.group(1)
+    assert "<title>Cairn — AI-powered CI failure investigator</title>" in html
+
+    hero = html[html.index('class="hero container"') : html.index('id="journey"')]
+    assert "CI failed." in hero
+    assert "Here's why, with proof." in hero
+    assert html.index('id="top"') < html.index('id="journey"') < html.index('id="home-benchmark"')
+
+
+def test_ui_journey_and_demo_media_are_present_and_truthful() -> None:
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    assert html.count('class="card journey-step') == 4
+    for needle in (
+        "A GitHub workflow fails",
+        "Cairn collects context",
+        "Job logs",
+        "Recent commits",
+        "Changed files",
+        "Relevant test output",
+        "Cairn investigates",
+        "Identifies the likely failure cause",
+        "Correlates code changes",
+        "Checks alternative explanations",
+        "Validates evidence",
+        "Engineer receives a report",
+        "Evidence verified",
+        "What remains uncertain",
+    ):
+        assert needle in html, needle
+
+    assert 'src="assets/cairn-demo.gif"' in html
+    assert 'width="960" height="600"' in html
+    assert "deterministic offline replay" in html
+    assert "synthetic failed-workflow sample" in html
+    assert "not a live-model recording" in html
+    gif = UI / "assets" / "cairn-demo.gif"
+    assert gif.is_file()
+    width, height, frames, total_ms = _gif_timing(gif)
+    assert (width, height) == (960, 600)
+    assert frames >= 12
+    assert 60_000 <= total_ms <= 90_000
+    assert gif.stat().st_size < 2_000_000
+
+
+def test_ui_hero_terminal_and_showcase_wire_both_views() -> None:
+    app = (UI / "app.js").read_text(encoding="utf-8")
+    assert app.count("function setupShowcase(") == 1
+    assert app.count("function setupHeroTerminal(") == 1
+    init = app[app.index("function init()") :]
+    assert init.count("setupHeroTerminal();") == 1
+    assert init.count("setupShowcase();") == 1
+
+    terminal_start = app.index("function setupHeroTerminal()")
+    evidence_marker = "/* ------------------------------------------------------------- evidence */"
+    terminal = app[terminal_start : app.index(evidence_marker)]
+    assert '["cairn demo", "t-cmd"]' in terminal
+    assert "read-only tool" in terminal
+    assert "uncertainties" in terminal
+    assert "past_context" in terminal
+    assert "3 read-only tools" not in terminal
+    assert "showcase.steps" in terminal
+
+    showcase = app[app.index("function showcaseViews()") : app.index("function setupShowcase()")]
+    assert "past_context" in showcase
+    assert "ci_test_failure" in showcase
+    assert "cairn demo" in showcase
+    assert "disk_full" not in showcase
 
 
 def test_ui_contains_no_third_party_references() -> None:
@@ -352,6 +459,7 @@ def test_ui_index_new_sections_and_presentation_hooks() -> None:
         assert needle in html
 
     assert "setupStackMarquee" in app and "setupBenchChart" in app and "setupShowcase" in app
+    assert "setupHeroTerminal" in app and "cairn demo" in app
     assert "STACK_ROWS" in app and "landscape.matrix" in app
     assert "stack-marquee-toggle" not in html
     assert "marquee-toggle" not in html
@@ -365,6 +473,14 @@ def test_ui_index_new_sections_and_presentation_hooks() -> None:
     assert "@keyframes code-line-in" in styles
     assert "@keyframes contours-drift" in styles
     assert ".bench-bar" in styles and ".stack-mark" in styles
+    for needle in (
+        ".hero-answers",
+        ".hero-answer",
+        ".journey-grid",
+        ".journey-step",
+        ".demo-figure",
+    ):
+        assert needle in styles
 
     reduce = styles[styles.index("@media (prefers-reduced-motion: reduce)") :]
     for needle in (
