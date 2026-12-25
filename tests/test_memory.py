@@ -319,3 +319,53 @@ def test_revalidate_stored_causal_change(repo_root: Path, repo_shas: dict[str, s
         repo_root,
     )
     assert wrong_path is False and "could not revalidate" in note
+
+
+def test_embedded_report_hash_and_causal_metadata_are_revalidated(
+    repo_root: Path, repo_shas: dict[str, str], tmp_path: Path
+) -> None:
+    report = make_report(
+        causal_change={
+            "commit": repo_shas["disk_full"],
+            "path": "src/ingest/config.py",
+            "symbol": "LOG_DIR",
+            "summary": "LOG_DIR moved under /data.",
+        }
+    )
+    path = write_incident(
+        report, approved_by="alice", incidents_dir=tmp_path, today=date(2026, 11, 4)
+    )
+    meta, _ = parse_note(path.read_text(encoding="utf-8"))
+    assert meta["report_json"]
+    assert meta["report_sha256"] == report_sha256(report)
+
+    ok, note = revalidate(
+        meta, repo_root, name=path.name, incidents_dir=tmp_path
+    )
+    assert ok is True, note
+    # Older callers that do not pass the index location still verify git + hash.
+    ok, note = revalidate(meta, repo_root)
+    assert ok is True, note
+
+    tampered_hash = dict(meta)
+    tampered_hash["report_json"] = meta["report_json"].replace(
+        "Ingest halted", "Ingest halted!"
+    )
+    ok, note = revalidate(tampered_hash, repo_root)
+    assert ok is False and "report_sha256 does not match" in note
+
+    tampered_meta = dict(meta, causal_path="-")
+    ok, note = revalidate(tampered_meta, repo_root)
+    assert ok is False and "causal_path does not match" in note
+
+    index_path = tmp_path / "index.jsonl"
+    row = json.loads(index_path.read_text(encoding="utf-8").strip())
+    row["report_sha256"] = "0" * 64
+    index_path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    ok, note = revalidate(meta, repo_root, name=path.name, incidents_dir=tmp_path)
+    assert ok is False and "does not match report_sha256" in note
+
+    ok, note = revalidate(
+        {"causal_commit": "-", "report_sha256": "not-a-hash"}, repo_root
+    )
+    assert ok is False and "SHA-256" in note

@@ -235,3 +235,194 @@ def test_remember_refuses_blameful_content(
     assert code == 1
     assert "blameful or identifying language" in capsys.readouterr().err
     assert list(memory.glob("*.md")) == []
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_triage_saves_report_and_transcript_for_standalone_verify(
+    tmp_path: Path,
+    repo_root: Path,
+    repo_shas: dict[str, str],
+    telemetry_dir: Path,
+    memory_fixture_dir: Path,
+    capsys,
+) -> None:
+    report_path = tmp_path / "report.json"
+    transcript_path = tmp_path / "transcript.json"
+    code = main(
+        [
+            "triage",
+            "--replay",
+            str(ROOT / "evals" / "cassettes" / "disk_full.json"),
+            "--repo",
+            str(repo_root),
+            "--fixture",
+            str(telemetry_dir / "disk_full.json"),
+            "--memory-dir",
+            str(memory_fixture_dir),
+            "--quiet",
+            "--save-report",
+            str(report_path),
+            "--save-transcript",
+            str(transcript_path),
+            "Alert: ingest halted with write failures at 02:16. Investigate.",
+        ]
+    )
+    assert code == 0, capsys.readouterr().err
+    assert report_path.is_file() and transcript_path.is_file()
+    capsys.readouterr()
+
+    saved_report = json.loads(report_path.read_text(encoding="utf-8"))
+    transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+    assert saved_report["causal_change"]["commit"] == repo_shas["disk_full"]
+    assert transcript["version"] == 1
+    assert transcript["task"].startswith("Alert: ingest halted")
+    assert "query_logs" in transcript["tool_outputs"]
+    assert "incident-2026-11-03-disk_full.md" in transcript["known_memories"]
+    assert all(isinstance(v, str) for values in transcript["tool_outputs"].values() for v in values)
+
+    code = main(
+        [
+            "verify",
+            "--report",
+            str(report_path),
+            "--transcript",
+            str(transcript_path),
+            "--repo",
+            str(repo_root),
+        ]
+    )
+    assert code == 0
+    assert "PASS: report is grounded in the transcript" in capsys.readouterr().out
+
+    code = main(
+        [
+            "verify",
+            "--report",
+            str(report_path),
+            "--transcript",
+            str(transcript_path),
+            "--repo",
+            str(repo_root),
+            "--format",
+            "json",
+        ]
+    )
+    assert code == 0
+    verdict = json.loads(capsys.readouterr().out)
+    assert verdict == {"ok": True, "errors": []}
+
+    tampered = json.loads(json.dumps(saved_report))
+    tampered["evidence"][0]["quote"] = "the volume was completely full"
+    tampered_path = tmp_path / "tampered.json"
+    tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
+    code = main(
+        [
+            "verify",
+            "--report",
+            str(tampered_path),
+            "--transcript",
+            str(transcript_path),
+            "--repo",
+            str(repo_root),
+        ]
+    )
+    assert code == 1
+    out = capsys.readouterr().out
+    assert out.startswith("FAIL: ")
+    assert "not a verbatim substring" in out
+
+
+def test_verify_cli_structural_gate_and_bad_inputs(
+    tmp_path: Path,
+    repo_root: Path,
+    repo_shas: dict[str, str],
+    capsys,
+) -> None:
+    commit = repo_shas["bad_deploy"]
+    transcript = {
+        "version": 1,
+        "task": "Investigate.",
+        "tool_outputs": {
+            "query_logs": ["no space left on device"],
+            "show_change": [
+                f"commit {commit}\n"
+                "src/orders/repository.py\n"
+                "+pending_orders\n"
+                '+LOG_DIR = "/data/ingest/logs"\n'
+                "src/ingest/config.py:6\n"
+            ],
+        },
+        "known_memories": [],
+    }
+    report = _report(
+        commit,
+        causal_change={
+            "commit": commit,
+            "path": "src/orders/repository.py",
+            "symbol": "pending_orders",
+            "summary": "Claims an unrelated file and symbol changed.",
+        },
+    )
+    report_path = tmp_path / "report.json"
+    transcript_path = tmp_path / "transcript.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    transcript_path.write_text(json.dumps(transcript), encoding="utf-8")
+
+    # Transcript-only grounding accepts the fabricated path/symbol pair...
+    code = main(
+        ["verify", "--report", str(report_path), "--transcript", str(transcript_path)]
+    )
+    assert code == 0
+    assert "PASS:" in capsys.readouterr().out
+
+    # ...but supplying the repository catches that the commit never changed it.
+    code = main(
+        [
+            "verify",
+            "--report",
+            str(report_path),
+            "--transcript",
+            str(transcript_path),
+            "--repo",
+            str(repo_root),
+        ]
+    )
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "did not change src/orders/repository.py" in out
+
+    bad_report = tmp_path / "bad-report.json"
+    bad_report.write_text("{not json", encoding="utf-8")
+    bad_transcript = tmp_path / "bad-transcript.json"
+    bad_transcript.write_text(
+        json.dumps({"version": 2, "tool_outputs": {}}), encoding="utf-8"
+    )
+    code = main(
+        [
+            "verify",
+            "--report",
+            str(bad_report),
+            "--transcript",
+            str(transcript_path),
+        ]
+    )
+    assert code == 2
+    assert "not a valid IncidentReport JSON" in capsys.readouterr().err
+
+    code = main(
+        [
+            "verify",
+            "--report",
+            str(report_path),
+            "--transcript",
+            str(bad_transcript),
+        ]
+    )
+    assert code == 2
+    assert "unsupported transcript version" in capsys.readouterr().err
+
+    code = main(["verify", "--report", "-", "--transcript", "-"])
+    assert code == 2
+    assert "only one of --report or --transcript" in capsys.readouterr().err

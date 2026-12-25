@@ -194,7 +194,13 @@ def _safe_rel(path: str) -> str:
     if "\x00" in text:
         raise GitError("path must not contain NUL bytes")
     pure = Path(text)
-    if pure.is_absolute() or pure.drive or ".." in pure.parts:
+    if (
+        pure.is_absolute()
+        or pure.drive
+        or pure.anchor
+        or text.startswith(("/", "\\"))
+        or ".." in pure.parts
+    ):
         raise GitError(f"path must be relative inside the repository: {path!r}")
     return pure.as_posix()
 
@@ -349,6 +355,44 @@ def commit_exists(repo: Path, commit: str) -> bool:
     sha = _check_commit(commit)
     _, code, _, _ = _run_git(repo, "cat-file", "-e", f"{sha}^{{commit}}")
     return code == 0
+
+
+def normalize_relpath(path: str) -> str:
+    """Validate and normalize a repo-relative path (no absolute paths or `..`)."""
+    return _safe_rel(path)
+
+
+def changed_paths(repo: Path, commit: str) -> list[str]:
+    """Return the repo-relative paths changed by `commit` (including root commits)."""
+    _ensure_repo(repo)
+    sha = _check_commit(commit)
+    out = _git(
+        repo,
+        "diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames",
+        "--root", "-m", "-z", sha,
+    )
+    seen: set[str] = set()
+    paths: list[str] = []
+    for raw in out.split("\x00"):
+        rel = raw.strip()
+        if rel and rel not in seen:
+            seen.add(rel)
+            paths.append(rel)
+    return paths
+
+
+def has_symbol(symbol: str, text: str) -> bool:
+    """True when `symbol` occurs in `text` bounded by non-identifier characters."""
+    token = (symbol or "").strip()
+    if not token or token == "-" or len(token) > 200:
+        return False
+    if any(ch in token for ch in "\r\n\x00"):
+        return False
+    return bool(
+        re.search(
+            r"(?<![A-Za-z0-9_])" + re.escape(token) + r"(?![A-Za-z0-9_])", text
+        )
+    )
 
 
 def read_at_commit(repo: Path, commit: str, path: str) -> str:

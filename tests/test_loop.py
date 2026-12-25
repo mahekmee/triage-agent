@@ -305,3 +305,31 @@ def test_causal_change_is_verified_against_code_tool_output(
     assert result.status == "ok"
     assert result.report is not None and result.report.causal_change is not None
     assert result.report.causal_change.commit == commit
+
+
+def test_agent_result_exposes_successful_transcript_for_saved_verify(
+    settings: Settings,
+) -> None:
+    report = valid_report(
+        evidence=[
+            {
+                "source": "list_deploys",
+                "detail": "v2.4.1 was deployed before onset",
+                "quote": "v2.4.1",
+            }
+        ]
+    )
+    provider = MockProvider(
+        [
+            tool_call_response("read_file", {"path": "does/not/exist"}, "c1"),
+            tool_call_response("list_deploys", {"limit": 5}, "c2"),
+            final_response(json.dumps(report)),
+        ]
+    )
+    result = run("Investigate.", provider=provider, settings=settings)
+    assert result.status == "ok"
+    assert result.task == "Investigate."
+    assert "read_file" not in result.tool_outputs
+    assert list(result.tool_outputs) == ["list_deploys"]
+    assert all(output for output in result.tool_outputs["list_deploys"])
+    assert result.known_memories == ()

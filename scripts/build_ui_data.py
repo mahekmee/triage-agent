@@ -48,16 +48,8 @@ SHOWCASE = "disk_full"
 
 
 def _tool_outputs(result) -> dict[str, list[str]]:
-    names: dict[str, str] = {}
-    outputs: dict[str, list[str]] = {}
-    for message in result.messages:
-        if message.role == "assistant":
-            for call in message.tool_calls:
-                names[call.id] = call.name
-        elif message.role == "tool":
-            name = names.get(message.tool_call_id or "", "unknown")
-            outputs.setdefault(name, []).append(message.content or "")
-    return outputs
+    """Only successful tool outputs, exactly the map the verifier checked."""
+    return {name: list(values) for name, values in result.tool_outputs.items()}
 
 
 def _replay_showcase(repo: Path, shas: dict[str, str]) -> tuple[dict, IncidentReport]:
@@ -223,7 +215,7 @@ def _memory_section(repo: Path, report: IncidentReport, placeholder: str) -> dic
         )
         entries = load_entries(tmp)
         entry = next(e for e in entries if e.name == path.name)
-        ok, note = revalidate(entry.meta, repo)
+        ok, note = revalidate(entry.meta, repo, name=entry.name, incidents_dir=tmp)
         meta = entry.meta
         approved = {
             "name": entry.name,
@@ -241,7 +233,9 @@ def _memory_section(repo: Path, report: IncidentReport, placeholder: str) -> dic
             "index_rows": len((tmp / "index.jsonl").read_text(encoding="utf-8").splitlines()),
         }
         stale_meta = dict(meta, causal_commit="0" * 40)
-        stale_ok, stale_note = revalidate(stale_meta, repo)
+        stale_ok, stale_note = revalidate(
+            stale_meta, repo, name=entry.name, incidents_dir=tmp
+        )
         stale = {
             "causal_commit": stale_meta["causal_commit"],
             "revalidation": {"ok": stale_ok, "note": stale_note.replace(str(repo), placeholder)},

@@ -47,6 +47,7 @@
         <div class="cta-row">
           <a class="btn btn-primary" href="#verifier">Try the grounding verifier</a>
           <a class="btn" href="#benchmark">See the replay scorecard</a>
+          <a class="btn" href="#home-benchmark">Compare the field</a>
         </div>
         <p class="invariant-line">
           <span>No claim without a quote.</span>
@@ -64,6 +65,35 @@
         <div class="terminal-body" id="hero-terminal" role="log" aria-label="Replay trace"></div>
         <div class="terminal-stats" id="hero-terminal-stats"></div>
       </aside>
+    </section>
+
+    <section class="section home-benchmark" id="home-benchmark" aria-labelledby="home-benchmark-title">
+      <div class="container">
+        <div class="home-bench-head">
+          <div class="section-head">
+            <p class="kicker"><span id="home-benchmark-reviewed">Competitive benchmark</span></p>
+            <h2 id="home-benchmark-title">The field runs incidents. <em>Cairn proves the report.</em></h2>
+            <p>Six AI SRE peers — hosted platforms and an open-source agent — compared on what their public pages claim and what they leave to a per-claim verifier. The proof below is measured from this repository's own verifier, offline replay and memory runs.</p>
+          </div>
+          <a class="btn" href="#landscape">Open the full matrix ↓</a>
+        </div>
+
+        <div class="score-totals" id="home-benchmark-proof" data-shimmer></div>
+
+        <div class="proof-reel-wrap">
+          <div class="proof-reel" tabindex="0" role="region" aria-label="Measured proof strip">
+            <div class="proof-reel-track" id="home-benchmark-reel"></div>
+          </div>
+        </div>
+
+        <div class="home-peers" data-reveal>
+          <p class="peer-label">Reviewed peers</p>
+          <div class="home-peer-list" id="home-benchmark-peers"></div>
+          <p class="home-gap mono" id="home-benchmark-gap"></p>
+        </div>
+
+        <p class="honesty-note" id="home-benchmark-note"></p>
+      </div>
     </section>
 
     <section class="stats-strip" aria-label="Project facts at a glance">
@@ -101,44 +131,47 @@
           <h3>Runners make agent work cheaper. <em>Cairn makes the answer auditable.</em></h3>
           <p>An isolated microVM proves <strong>where</strong> code ran. It says nothing about whether the agent invented a commit, paraphrased a log line, or remembered an incident that was never approved. Cairn sits after the run and grounds every claim in the transcript.</p>
         </div>
-        <ol class="flow" aria-label="From alert to revalidatable memory">
-          <li class="flow-step">
-            <span class="mono flow-num">01</span>
-            <strong>Alert</strong>
-            <span>one incident or issue</span>
-          </li>
-          <li class="flow-arrow" aria-hidden="true">→</li>
-          <li class="flow-step flow-runner">
-            <span class="mono flow-num">02</span>
-            <strong>Runner / CI</strong>
-            <span>isolated compute</span>
-          </li>
-          <li class="flow-arrow" aria-hidden="true">→</li>
-          <li class="flow-step">
-            <span class="mono flow-num">03</span>
-            <strong>Agent report</strong>
-            <span>schema-validated JSON</span>
-          </li>
-          <li class="flow-arrow" aria-hidden="true">→</li>
-          <li class="flow-step flow-cairn">
-            <span class="mono flow-num">04</span>
-            <strong>Cairn verifier</strong>
-            <span>quotes · commits · paths · symbols · memory</span>
-          </li>
-          <li class="flow-arrow" aria-hidden="true">→</li>
-          <li class="flow-step flow-cairn">
-            <span class="mono flow-num">05</span>
-            <strong>Human approval</strong>
-            <span>named approver + report SHA-256</span>
-          </li>
-          <li class="flow-arrow" aria-hidden="true">→</li>
-          <li class="flow-step flow-cairn">
-            <span class="mono flow-num">06</span>
-            <strong>Memory ledger</strong>
-            <span>Markdown + JSONL, revalidated against git</span>
-          </li>
-        </ol>
-      </div>
+        <div class="flow-wrap" id="flow-wrap">
+          <svg class="flow-connectors" id="flow-connectors" aria-hidden="true" focusable="false"></svg>
+          <ol class="flow" aria-label="From alert to revalidatable memory">
+            <li class="flow-step">
+              <span class="mono flow-num">01</span>
+              <strong>Alert</strong>
+              <span>one incident or issue</span>
+            </li>
+            <li class="flow-arrow" aria-hidden="true">→</li>
+            <li class="flow-step flow-runner">
+              <span class="mono flow-num">02</span>
+              <strong>Runner / CI</strong>
+              <span>isolated compute</span>
+            </li>
+            <li class="flow-arrow" aria-hidden="true">→</li>
+            <li class="flow-step">
+              <span class="mono flow-num">03</span>
+              <strong>Agent report</strong>
+              <span>schema-validated JSON</span>
+            </li>
+            <li class="flow-arrow" aria-hidden="true">→</li>
+            <li class="flow-step flow-cairn">
+              <span class="mono flow-num">04</span>
+              <strong>Cairn verifier</strong>
+              <span>quotes · commits · paths · symbols · memory</span>
+            </li>
+            <li class="flow-arrow" aria-hidden="true">→</li>
+            <li class="flow-step flow-cairn">
+              <span class="mono flow-num">05</span>
+              <strong>Human approval</strong>
+              <span>named approver + report SHA-256</span>
+            </li>
+            <li class="flow-arrow" aria-hidden="true">→</li>
+            <li class="flow-step flow-cairn">
+              <span class="mono flow-num">06</span>
+              <strong>Memory ledger</strong>
+              <span>Markdown + JSONL, revalidated against git</span>
+            </li>
+          </ol>
+        </div>
+        </div>
       </div>
     </section>
 
@@ -245,7 +278,7 @@
 
         <div class="score-totals" id="landscape-proof"></div>
 
-        <div class="card table-card">
+        <div class="card table-card" data-reveal>
           <div class="table-scroll">
             <table class="score-table landscape-table">
               <thead>
@@ -258,7 +291,7 @@
 
         <p class="honesty-note" id="landscape-note"></p>
 
-        <div class="peer-grid" id="landscape-peers"></div>
+        <div class="peer-grid" id="landscape-peers" data-reveal></div>
       </div>
     </section>
 
@@ -270,7 +303,7 @@
           <p>Plain Markdown plus a derived JSONL index — no vector database. A note exists only after a human approves a grounded report. It records who approved it, when, the SHA-256 of the exact report, its retrieval signature, and the causal change to revalidate against git.</p>
         </div>
 
-        <div class="memory-grid">
+        <div class="memory-grid" data-reveal>
           <article class="card memory-note" id="memory-approved" aria-label="Approved incident record generated from the replay"></article>
           <div class="memory-side">
             <article class="card stale-card" id="memory-stale" aria-label="Stale record detection demo"></article>
@@ -335,31 +368,67 @@
           <p class="kicker">07 / honest answers</p>
           <h2 id="faq-title">Questions a careful team <em>should ask.</em></h2>
         </div>
-        <div class="faq-list">
-          <details open>
-            <summary>Is Cairn a CI runner?</summary>
-            <p>No. Cairn is the verification and memory layer that runs after an agent finishes. Run it inside any runner or CI job: it is read-only and needs Python 3.11+, git and one telemetry source.</p>
-          </details>
-          <details>
-            <summary>Does the demo call a live language model?</summary>
-            <p>No. Everything on this page comes from deterministic replay cassettes executed against a freshly built demo repository, plus the real verifier and memory writer. Live runs are supported through Anthropic or any OpenAI-compatible endpoint, and <span class="mono">--record</span> captures a live run to a verifiable cassette.</p>
-          </details>
-          <details>
-            <summary>Are the benchmark numbers model benchmarks?</summary>
-            <p>Not in the usual sense. The committed cassettes are scripted tool calls against real read-only git tools, not recordings of a model. They stabilize prompt, schema and telemetry regressions; the dataset is intentionally three cases, so use <span class="mono">--record</span> to extend it with real model runs.</p>
-          </details>
-          <details>
-            <summary>What stops an agent from writing a plausible but false incident?</summary>
-            <p>Schema validation, then transcript grounding: every evidence item must quote a tool that actually ran, and every causal claim must name a commit, path and symbol present in code-tool output. Failures are fed back for at most two retries, then the run ends as <span class="mono">invalid_output</span> or <span class="mono">ungrounded</span>.</p>
-          </details>
-          <details>
-            <summary>Can the agent modify production or overwrite memory?</summary>
-            <p>No. Tools are read-only by default and <span class="mono">run_cmd</span> is off unless explicitly enabled. Remediation is a suggestion only. Memory writes need a non-blank <span class="mono">--approved-by</span>, reject blame language, create files exclusively and are revalidated against git.</p>
-          </details>
-          <details>
-            <summary>Is prompt injection solved?</summary>
-            <p>No, and we do not claim it is. Tool output and retrieved notes are marked as untrusted data, output is truncated, the report is grounding-checked and no remediation action exists. Keep a human review step in front of any action.</p>
-          </details>
+        <div class="faq-list" id="faq-list">
+          <div class="faq-item is-open">
+            <h3 class="faq-q">
+              <button type="button" class="faq-toggle" id="faq-toggle-1" aria-expanded="true" aria-controls="faq-panel-1">Is Cairn a CI runner?</button>
+            </h3>
+            <div class="faq-panel" id="faq-panel-1" role="region" aria-labelledby="faq-toggle-1">
+              <div class="faq-panel-inner">
+                <p>No. Cairn is the verification and memory layer that runs after an agent finishes. Run it inside any runner or CI job: it is read-only and needs Python 3.11+, git and one telemetry source.</p>
+              </div>
+            </div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q">
+              <button type="button" class="faq-toggle" id="faq-toggle-2" aria-expanded="false" aria-controls="faq-panel-2">Does the demo call a live language model?</button>
+            </h3>
+            <div class="faq-panel" id="faq-panel-2" role="region" aria-labelledby="faq-toggle-2">
+              <div class="faq-panel-inner">
+                <p>No. Everything on this page comes from deterministic replay cassettes executed against a freshly built demo repository, plus the real verifier and memory writer. Live runs are supported through Anthropic or any OpenAI-compatible endpoint, and <span class="mono">--record</span> captures a live run to a verifiable cassette.</p>
+              </div>
+            </div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q">
+              <button type="button" class="faq-toggle" id="faq-toggle-3" aria-expanded="false" aria-controls="faq-panel-3">Are the benchmark numbers model benchmarks?</button>
+            </h3>
+            <div class="faq-panel" id="faq-panel-3" role="region" aria-labelledby="faq-toggle-3">
+              <div class="faq-panel-inner">
+                <p>Not in the usual sense. The committed cassettes are scripted tool calls against real read-only git tools, not recordings of a model. They stabilize prompt, schema and telemetry regressions; the dataset is intentionally three cases, so use <span class="mono">--record</span> to extend it with real model runs.</p>
+              </div>
+            </div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q">
+              <button type="button" class="faq-toggle" id="faq-toggle-4" aria-expanded="false" aria-controls="faq-panel-4">What stops an agent from writing a plausible but false incident?</button>
+            </h3>
+            <div class="faq-panel" id="faq-panel-4" role="region" aria-labelledby="faq-toggle-4">
+              <div class="faq-panel-inner">
+                <p>Schema validation, then transcript grounding: every evidence item must quote a tool that actually ran, and every causal claim must name a commit, path and symbol present in code-tool output. With a repository supplied, the verifier also checks the commit changed that path and that the symbol occurs there at token boundaries. Failures are fed back for at most two retries, then the run ends as <span class="mono">invalid_output</span> or <span class="mono">ungrounded</span>.</p>
+              </div>
+            </div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q">
+              <button type="button" class="faq-toggle" id="faq-toggle-5" aria-expanded="false" aria-controls="faq-panel-5">Can the agent modify production or overwrite memory?</button>
+            </h3>
+            <div class="faq-panel" id="faq-panel-5" role="region" aria-labelledby="faq-toggle-5">
+              <div class="faq-panel-inner">
+                <p>No. Tools are read-only by default and <span class="mono">run_cmd</span> is off unless explicitly enabled. Remediation is a suggestion only. Memory writes need a non-blank <span class="mono">--approved-by</span>, reject blame language, create files exclusively and are revalidated against git.</p>
+              </div>
+            </div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q">
+              <button type="button" class="faq-toggle" id="faq-toggle-6" aria-expanded="false" aria-controls="faq-panel-6">Is prompt injection solved?</button>
+            </h3>
+            <div class="faq-panel" id="faq-panel-6" role="region" aria-labelledby="faq-toggle-6">
+              <div class="faq-panel-inner">
+                <p>No, and we do not claim it is. Tool output and retrieved notes are marked as untrusted data, output is truncated, the report is grounding-checked and no remediation action exists. Keep a human review step in front of any action.</p>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -401,6 +470,8 @@
       <span>Static page · strict CSP · no external requests</span>
     </div>
   </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <noscript>
     <p class="noscript">This page's interactive verifier needs JavaScript. The full source, audit and docs are in the GitHub repository linked above.</p>
