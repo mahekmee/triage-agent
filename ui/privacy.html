@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="Cairn privacy and security: a static, cookie-free site and a local, read-only harness that sends data to a model only when you configure an endpoint.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#080808">
+  <title>Privacy &amp; security — Cairn</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="legal-page">
+  <img class="backdrop" src="assets/background.webp" alt="" width="2400" height="1350" aria-hidden="true" decoding="async">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="index.html" aria-label="Cairn home">
+        <img src="favicon.svg" alt="" width="24" height="24">
+        <span class="brand-word">cairn</span>
+        <span class="brand-tag mono">v0.2</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="index.html#why">Why</a>
+        <a href="index.html#verifier">Verifier</a>
+        <a href="index.html#benchmark">Benchmark</a>
+        <a href="index.html#landscape">Landscape</a>
+        <a href="index.html#memory">Memory</a>
+        <a href="privacy.html" aria-current="page">Privacy &amp; security</a>
+        <a href="index.html#faq">FAQ</a>
+      </nav>
+      <div class="topbar-actions">
+        <span class="chip chip-mit mono">MIT · open source</span>
+        <a class="btn btn-small" href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="legal-hero container" aria-labelledby="privacy-title">
+      <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span> Privacy &amp; security</p>
+      <h1 id="privacy-title">Your incident data <em>stays yours.</em></h1>
+      <p class="lede">Cairn is a local, read-only harness, and this site is a static page. Nothing here sets a cookie, loads a third-party font or ships analytics. When Cairn talks to a model, it is because you configured an endpoint.</p>
+      <div class="legal-jump" data-reveal>
+        <a class="btn btn-small" href="#privacy-summary">At a glance</a>
+        <a class="btn btn-small" href="#privacy-site">This site</a>
+        <a class="btn btn-small" href="#privacy-data">Your data</a>
+        <a class="btn btn-small" href="#security-model">Security model</a>
+        <a class="btn btn-small" href="#non-goals">Limits &amp; non-goals</a>
+        <a class="btn btn-small" href="#report-vulnerability">Report a vulnerability</a>
+      </div>
+      <div class="legal-badges" data-reveal>
+        <span class="chip mono">strict CSP</span>
+        <span class="chip mono">no cookies</span>
+        <span class="chip mono">no analytics</span>
+        <span class="chip mono">no external requests</span>
+        <span class="chip mono">read-only by default</span>
+      </div>
+    </section>
+
+    <section class="section section-tinted legal-section" id="privacy-summary" aria-labelledby="summary-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">01 / at a glance</p>
+          <h2 id="summary-title">Local by default. <em>Network only on purpose.</em></h2>
+          <p>Six commitments cover both halves of Cairn: the static demo you are reading and the CLI harness that runs on your machine.</p>
+        </div>
+        <div class="security-grid legal-grid" data-reveal>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">01</span>
+            <h3>Nothing tracked on this site</h3>
+            <p>No cookies, no <span class="mono">localStorage</span>, no analytics, no pixels and no third-party scripts or fonts. The page is HTML, CSS, generated data and local scripts.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">02</span>
+            <h3>Strict Content-Security-Policy</h3>
+            <p><span class="mono">default-src 'none'; connect-src 'none'</span> with self-only scripts, styles and images. No inline scripts, styles or event handlers, and no external requests.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">03</span>
+            <h3>Local files by default</h3>
+            <p>Alerts, telemetry fixtures, reports, transcripts and incident memory stay wherever you point Cairn on disk. No hosted account, no server and no vector database.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">04</span>
+            <h3>Network only when you opt in</h3>
+            <p><span class="mono">--replay</span>, tests, evals and this demo make no model calls. Live <span class="mono">triage</span> uses only the provider you configure: Anthropic or an HTTPS OpenAI-compatible endpoint, with loopback HTTP allowed for local models.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">05</span>
+            <h3>Only what a live run needs</h3>
+            <p>A live run sends the alert, retrieved memory, tool schemas and tool results to your configured model endpoint, bounded and truncated. API keys are read from environment variables only; <span class="mono">.env</span> files are never auto-loaded.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">06</span>
+            <h3>Human approval before memory</h3>
+            <p><span class="mono">cairn remember</span> requires a named <span class="mono">--approved-by</span>, refuses overwrites, embeds the canonical report and its SHA-256, and <span class="mono">cairn memory --verify</span> re-checks git and the derived index.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section legal-section" id="privacy-site" aria-labelledby="site-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">02 / this static site</p>
+          <h2 id="site-title">Static files. <em>No phone home.</em></h2>
+          <p>The demo under <span class="mono">ui/</span> is plain static assets served as-is, including on GitHub Pages. There is no backend, no database and no runtime CDN.</p>
+        </div>
+        <div class="legal-two-col" data-reveal>
+          <div class="card legal-card-pad">
+            <h3 class="legal-h3">What the browser loads</h3>
+            <ul class="legal-list">
+              <li><strong>Same-origin assets only.</strong> HTML, <span class="mono">styles.css</span>, <span class="mono">verifier.js</span>, <span class="mono">app.js</span>, <span class="mono">data.js</span>, the favicon and the background picture.</li>
+              <li><strong>No storage.</strong> The verifier, toasts and animations keep state in memory for the open tab only. Nothing is written to cookies or browser storage.</li>
+              <li><strong>No outbound links load on their own.</strong> GitHub links open only when you click them; there are no prefetches, beacons or embeds.</li>
+              <li><strong>Generated data is offline.</strong> <span class="mono">ui/data.js</span> is built at development time from deterministic scripted replay cassettes — never from visitor data.</li>
+            </ul>
+          </div>
+          <div class="card legal-card-pad">
+            <h3 class="legal-h3">Content-Security-Policy in every page</h3>
+            <pre class="legal-csp mono" aria-label="Content Security Policy directives">default-src 'none';
+script-src 'self';
+style-src 'self';
+img-src 'self';
+font-src 'self';
+connect-src 'none';
+base-uri 'none';
+form-action 'none'</pre>
+            <p class="legal-small">DOM nodes are built with <span class="mono">textContent</span>; no HTML-injection sinks are used. The Python verifier remains the enforcement point; the browser verifier is a parity-tested demo mirror.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tinted legal-section" id="privacy-data" aria-labelledby="data-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">03 / your data in Cairn</p>
+          <h2 id="data-title">You choose where <em>every byte lives.</em></h2>
+          <p>Nothing is sent to the Cairn project. Data leaves your machine only through the model endpoint you explicitly configure for a live run.</p>
+        </div>
+        <div class="card table-card" data-reveal>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Data</th>
+                  <th scope="col">Default location</th>
+                  <th scope="col">Leaves your machine?</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Alert text</td>
+                  <td>CLI argument or environment; held in memory during the run</td>
+                  <td>Only on a live run, to your configured model endpoint. Never to Cairn.</td>
+                </tr>
+                <tr>
+                  <td>Telemetry</td>
+                  <td>Local JSON fixture (<span class="mono">--fixture</span>) or files connector (<span class="mono">--source-dir</span>: <span class="mono">logs.txt</span>/<span class="mono">*.log</span>, <span class="mono">deploys.json|jsonl</span>, <span class="mono">metrics.json|csv</span>)</td>
+                  <td>Only as bounded tool results on a live run. <span class="mono">--replay</span> uses synthetic offline cassettes.</td>
+                </tr>
+                <tr>
+                  <td>Code context</td>
+                  <td>Read-only git tools against <span class="mono">--repo</span>, with a scrubbed environment and bounded output</td>
+                  <td>Only as truncated tool results on a live run.</td>
+                </tr>
+                <tr>
+                  <td>Report &amp; transcript</td>
+                  <td>Paths you pass to <span class="mono">--save-report</span> and <span class="mono">--save-transcript</span></td>
+                  <td>Stays local unless you share it. <span class="mono">cairn verify</span> re-checks it offline.</td>
+                </tr>
+                <tr>
+                  <td>Incident memory</td>
+                  <td><span class="mono">--memory-dir</span> (default <span class="mono">incidents/</span>): Markdown notes plus derived <span class="mono">index.jsonl</span></td>
+                  <td>Stays local. No vector database and no embedding calls.</td>
+                </tr>
+                <tr>
+                  <td>Model provider traffic</td>
+                  <td>Only when <span class="mono">CAIRN_PROVIDER</span> is configured; endpoint from <span class="mono">CAIRN_BASE_URL</span></td>
+                  <td>Alert, retrieved memory, tool schemas and tool results go to the endpoint you choose. HTTPS is required off-loopback; redirects are never followed.</td>
+                </tr>
+                <tr>
+                  <td>Static demo data</td>
+                  <td><span class="mono">ui/data.js</span>, generated from deterministic scripted cassettes</td>
+                  <td>No runtime collection at all.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card legal-note" data-reveal>
+          <p class="legal-small"><strong>Keep secrets out of prompts and repositories.</strong> API keys are read from environment variables only and <span class="mono">.env</span> is never auto-loaded. Traces, raw model output and recorded cassettes can contain telemetry or repository content, so redact them before sharing. Local OpenAI-compatible endpoints (for example a loopback server) let you keep model traffic on your own network.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section legal-section" id="security-model" aria-labelledby="security-model-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">04 / security model</p>
+          <h2 id="security-model-title">Assumes the model — and the repo — <em>can be hostile.</em></h2>
+          <p>Logs, diffs, repository files and retrieved notes are treated as untrusted data. Every external boundary is bounded, and there is no remediation tool.</p>
+        </div>
+        <div class="security-grid legal-grid" data-reveal>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">01</span>
+            <h3>Read-only, deny-by-default tools</h3>
+            <p>Tools absent from <span class="mono">CAIRN_ALLOWED_TOOLS</span> are neither advertised nor dispatchable. <span class="mono">read_file</span> resolves paths and symlinks before checking repo-root containment. Telemetry fixtures live outside the repo sandbox. <span class="mono">run_cmd</span> is off unless <span class="mono">CAIRN_ALLOW_RUN_CMD=1</span> and never uses a shell.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">02</span>
+            <h3>Scrubbed, bounded git</h3>
+            <p>Git helpers use argv lists, literal pathspecs, no global or system config, and an environment stripped of inherited <span class="mono">GIT_*</span> knobs and secrets. Output and commit file reads are size-capped, timeouts apply and author names/emails are not returned.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">03</span>
+            <h3>Grounding verifier is mandatory</h3>
+            <p>Quotes must be verbatim and meaningful, refs must appear in that tool's output, commit prefixes match only at hex-token boundaries, symbols need token boundaries, and root-cause SHAs must agree with <span class="mono">causal_change</span>. With <span class="mono">--repo</span>, the commit must exist, have changed that path and contain that symbol. Failures retry at most twice, then stop as <span class="mono">invalid_output</span> or <span class="mono">ungrounded</span>.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">04</span>
+            <h3>Model traffic rules</h3>
+            <p>Remote model URLs require HTTPS, refuse credentials and query strings, and redirects are never followed. Response bytes and wall clock are capped. Cassettes are schema-validated and size-capped, and request hashes tie each recorded response to the exact conversation.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">05</span>
+            <h3>Memory integrity</h3>
+            <p>Approval requires a non-blank identity, rejects evidence-free reports, creates files exclusively, embeds the canonical report and its SHA-256, and writes <span class="mono">index.jsonl</span> atomically while refusing symlinked targets. Revalidation checks commit existence, changed path, symbol presence and stored metadata. Blame language is filtered as a guardrail.</p>
+          </article>
+          <article class="card security-card legal-card">
+            <span class="mono sec-index">06</span>
+            <h3>Prompt-injection posture</h3>
+            <p>Tool output and retrieved notes are marked as untrusted data, truncated and never executed. Reports are grounding-checked and the agent only proposes a <span class="mono">suggested_fix</span>. This reduces blast radius but does not make prompt injection impossible — keep a human review step in front of any action.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tinted legal-section" id="non-goals" aria-labelledby="non-goals-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">05 / limits &amp; non-goals</p>
+          <h2 id="non-goals-title">What Cairn does <em>not</em> claim.</h2>
+          <p>Security pages are only useful when they state the edges. These are ours.</p>
+        </div>
+        <div class="legal-limits" data-reveal>
+          <article class="card limit-card">
+            <h3>Not a code sandbox</h3>
+            <p><span class="mono">run_cmd</span> is disabled by default and never invokes a shell. If you enable it, run Cairn inside a disposable runner or container you control.</p>
+          </article>
+          <article class="card limit-card">
+            <h3>Not prompt-injection-proof</h3>
+            <p>Structural controls limit false claims and blast radius, but a determined injection can still influence an explanation or suggested fix. Human review stays in the loop.</p>
+          </article>
+          <article class="card limit-card">
+            <h3>Not a hosted AI SRE</h3>
+            <p>No alerting, no live observability integrations, no autonomous remediation. Cairn is a read-only investigation harness that proposes a fix and never executes it.</p>
+          </article>
+          <article class="card limit-card">
+            <h3>Grounding is not omniscience</h3>
+            <p>The verifier proves claims match the transcript and git objects you supplied. It cannot prove that your telemetry is complete or that the diagnosis is the only possible one.</p>
+          </article>
+          <article class="card limit-card">
+            <h3>Memory filter is a guardrail</h3>
+            <p>The blame/identifying-language filter is not a semantic proof of blamelessness. Review incident notes before committing them to shared memory.</p>
+          </article>
+          <article class="card limit-card">
+            <h3>Legacy notes stay readable</h3>
+            <p>Hand-written notes without an embedded report or index row remain valid memory. Full hash and index revalidation applies to notes written with the embedded report fields.</p>
+          </article>
+          <article class="card limit-card">
+            <h3>Benchmarks are scripted</h3>
+            <p>Committed replay cassettes are deterministic scripted benchmarks against real tools, not live-model recordings. Extend them with <span class="mono">--record</span> for live-model evidence.</p>
+          </article>
+          <article class="card limit-card">
+            <h3>Browser verifier is a mirror</h3>
+            <p>The static UI runs a parity-tested browser copy of the verifier for demonstration. <span class="mono">src/cairn/verify.py</span> is the enforcement point in the loop and CLI.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section legal-section" id="report-vulnerability" aria-labelledby="report-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">06 / report a vulnerability</p>
+          <h2 id="report-title">Found something? <em>Tell us privately.</em></h2>
+        </div>
+        <div class="card legal-contact-card" data-reveal>
+          <div>
+            <h3 class="legal-h3">Private disclosure, not a public issue</h3>
+            <ul class="legal-list">
+              <li>Open a private GitHub security advisory under <strong>Security → Advisories → Report a vulnerability</strong>.</li>
+              <li>Include the affected version, a minimal reproduction and the impact. We aim to acknowledge within 72 hours.</li>
+              <li>Do not paste live API keys, customer telemetry or private repository contents into a report.</li>
+              <li>Security fixes target the latest <span class="mono">0.2.x</span> release.</li>
+            </ul>
+          </div>
+          <div class="legal-contact-actions">
+            <a class="btn btn-primary" href="https://github.com/mahekmee/triage-agent/security/advisories/new" target="_blank" rel="noopener noreferrer">Report a vulnerability ↗</a>
+            <a class="btn" href="https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Read SECURITY.md ↗</a>
+            <a class="btn" href="https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md" target="_blank" rel="noopener noreferrer">Read the audit ↗</a>
+            <a class="btn" href="index.html">Back to the overview</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="favicon.svg" alt="" width="20" height="20">
+        <span class="mono">CAIRN</span>
+        <span class="footer-note">Grounded incident investigation. Read-only by construction.</span>
+      </div>
+      <nav class="footer-links" aria-label="Project links">
+        <a href="index.html">Overview</a>
+        <a href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
+        <a href="privacy.html" aria-current="page">Privacy &amp; security</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security policy</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md" target="_blank" rel="noopener noreferrer">Audit</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a>
+      </nav>
+    </div>
+    <div class="container footer-bottom mono">
+      <span>© 2026 Cairn contributors</span>
+      <span>Static page · strict CSP · no external requests</span>
+    </div>
+  </footer>
+
+  <noscript>
+    <p class="noscript">This page is readable without JavaScript; scripts only add scroll reveals.</p>
+  </noscript>
+
+  <script src="privacy.js"></script>
+</body>
+</html>
