@@ -106,6 +106,11 @@ class AgentResult:
     trace: Trace | None = None
     budget: Budget | None = None
     messages: list[Message] = field(default_factory=list)
+    task: str = ""
+    # Only successful tool results, keyed by tool name, exactly as verified.
+    tool_outputs: dict[str, list[str]] = field(default_factory=dict)
+    # Incident note filenames that were supplied to the model for citation.
+    known_memories: tuple[str, ...] = ()
 
 
 OPENAI_COMPATIBLE_ALIASES = frozenset(
@@ -182,6 +187,7 @@ def run(
         Message(role="system", content=system_prompt),
         Message.user(task),
     ]
+    tool_outputs: dict[str, list[str]] = {}
     trace.record(
         "run_start", 0, task=task, provider=settings.provider,
         allowed_tools=sorted(policy.allowed_tools), repo=str(repo_root),
@@ -195,11 +201,11 @@ def run(
             trace.record("run_end", 0, status="provider_error", reason=str(exc))
             return AgentResult(
                 status="provider_error", reason=str(exc), trace=trace, budget=budget,
-                messages=messages,
+                messages=messages, task=task, tool_outputs=tool_outputs,
+                known_memories=known_memories,
             )
 
     price = settings.price()
-    tool_outputs: dict[str, list[str]] = {}
     output_retries = 0
 
     while True:
@@ -207,7 +213,8 @@ def run(
             trace.record("run_end", budget.steps_used, status="budget_exhausted", reason=reason)
             return AgentResult(
                 status="budget_exhausted", reason=reason, trace=trace,
-                budget=budget, messages=messages,
+                budget=budget, messages=messages, task=task, tool_outputs=tool_outputs,
+                known_memories=known_memories,
             )
 
         messages, did_compact = compact_if_needed(messages, context_policy)
@@ -231,13 +238,15 @@ def run(
             trace.record("run_end", budget.steps_used, status="cassette_stale", reason=str(exc))
             return AgentResult(
                 status="cassette_stale", reason=str(exc), trace=trace,
-                budget=budget, messages=messages,
+                budget=budget, messages=messages, task=task, tool_outputs=tool_outputs,
+                known_memories=known_memories,
             )
         except ProviderError as exc:
             trace.record("run_end", budget.steps_used, status="provider_error", reason=str(exc))
             return AgentResult(
                 status="provider_error", reason=str(exc), trace=trace,
-                budget=budget, messages=messages,
+                budget=budget, messages=messages, task=task, tool_outputs=tool_outputs,
+                known_memories=known_memories,
             )
         latency_ms = (time.perf_counter() - t0) * 1000
 
@@ -277,7 +286,9 @@ def run(
         report, error = parse_report(text)
         stage = "schema"
         if report is not None:
-            errors = verify_report(report, tool_outputs, known_memories)
+            errors = verify_report(
+                report, tool_outputs, known_memories, repo=repo_root
+            )
             if not errors:
                 trace.record(
                     "run_end", budget.steps_used, status="ok", severity=report.severity,
@@ -287,7 +298,8 @@ def run(
                 )
                 return AgentResult(
                     status="ok", report=report, raw_output=text, trace=trace,
-                    budget=budget, messages=messages,
+                    budget=budget, messages=messages, task=task,
+                    tool_outputs=tool_outputs, known_memories=known_memories,
                 )
             stage = "grounding"
             error = "grounding verification failed:\n" + "\n".join(
@@ -304,7 +316,8 @@ def run(
             trace.record("run_end", budget.steps_used, status=status)
             return AgentResult(
                 status=status, raw_output=text, reason=error, trace=trace,
-                budget=budget, messages=messages,
+                budget=budget, messages=messages, task=task, tool_outputs=tool_outputs,
+                known_memories=known_memories,
             )
         messages.append(Message.user(retry_message(error or "unknown")))
 

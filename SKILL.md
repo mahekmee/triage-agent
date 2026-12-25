@@ -36,11 +36,11 @@ cairn triage --replay evals/cassettes/disk_full.json \
   "Alert: ingest halted with write failures at 02:16. Investigate."
 ```
 
-Use `--quiet` to print only the report. Verify the checkout with `python scripts/verify.py` (or `make verify`), which runs lint, tests, the generated-UI-data freshness check and the eval gate offline. Node.js is optional locally for the browser-verifier parity test in `tests/test_ui.py`; CI runs it.
+Use `--quiet` to print only the report. Add `--save-report report.json --save-transcript transcript.json` to keep both sides of verification, then re-check them offline later or in CI with `cairn verify --report report.json --transcript transcript.json --repo .demo-repo` (`--format json` for machine output; exit `0` pass, `1` rejected, `2` bad input). `--repo` adds structural git checks: commit exists, path changed by it, symbol present at that commit. Verify the checkout with `python scripts/verify.py` (or `make verify`), which runs lint, tests, the generated-UI-data freshness check and the eval gate offline. Node.js is optional locally for the browser-verifier parity test in `tests/test_ui.py`; CI runs it.
 
 ## Static UI and security
 
-`ui/index.html` is a static demo built from the real replay: a live browser mirror of the grounding verifier (grounded plus four tampered presets, editable fields), highlighted evidence excerpts, the benchmark scorecard and an approved/stale memory ledger. Regenerate with `python scripts/build_ui_data.py` and check with `--check`. It makes no external requests and has a strict CSP.
+`ui/index.html` is a static demo built from the real replay: a home-screen competitive benchmark strip (proof cards, proof reel, peer systems, stated gaps), a live browser mirror of the grounding verifier (grounded plus four tampered presets, editable fields), highlighted evidence excerpts, the benchmark scorecard, a sourced competitive matrix and an approved/stale memory ledger. Regenerate with `python scripts/build_ui_data.py` and check with `--check`. It makes no external requests and has a strict CSP.
 
 - `git` subprocesses use a scrubbed environment, literal pathspecs, a timeout and bounded output; `read_file`, telemetry, memory and provider responses are size-bounded; path, symlink, NUL and drive/UNC escapes are refused.
 - Non-loopback provider endpoints must use HTTPS (or explicitly `CAIRN_ALLOW_INSECURE_HTTP=1`); redirects are refused; cassettes are schema-validated and size-capped.
@@ -75,7 +75,7 @@ cairn memory disk logrotate --why
 cairn forget INC-001
 ```
 
-Records are Markdown (`INC-NNN.md`) with frontmatter: approver, approval timestamp, report SHA-256, deterministic retrieval signature, and causal commit/path/symbol. `memory --verify` revalidates stored changes against git; `memory --why` explains retrieval matches; `forget` removes a wrong note.
+Records are Markdown (`INC-NNN.md`) with frontmatter: approver, approval timestamp, report SHA-256, the canonical embedded approved report, deterministic retrieval signature, and causal commit/path/symbol. `memory --verify` revalidates stored changes against git and checks the embedded report hash/metadata and derived `index.jsonl` row; `memory --why` explains retrieval matches; `forget` removes a wrong note.
 
 ## Guardrails
 

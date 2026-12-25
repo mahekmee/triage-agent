@@ -6,7 +6,10 @@ proves it is true to the transcript:
   1. Every `source` is a tool that was actually called successfully.
   2. Every `quote` is a verbatim substring of that tool's result.
   3. A `causal_change` names a commit/path/symbol actually returned by a code
-     tool, and is backed by at least one code-tool evidence item.
+     tool, is backed by at least one code-tool evidence item, and - when a
+     repository is supplied - is structurally true in git: the commit exists,
+     it changed the named path, and the symbol occurs there with token
+     boundaries.
   4. A `past_context` citation names an incident note supplied to the model.
 
 Failures are returned as plain strings so the loop can feed them back to the
@@ -16,8 +19,20 @@ model and retry before giving up.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
+from cairn.codeintel import (
+    GitError,
+    changed_paths,
+    commit_exists,
+    has_symbol,
+    normalize_relpath,
+    read_at_commit,
+    show_change,
+)
 from cairn.output import IncidentReport
+
+TRANSCRIPT_VERSION = 1
 
 CODE_TOOLS = frozenset({"search_code", "recent_changes", "show_change", "pickaxe", "blame"})
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -70,10 +85,101 @@ def _root_cause_names_commit(sha: str, change) -> bool:
     return named.startswith(cited) or cited.startswith(named)
 
 
+def build_transcript(
+    task: str,
+    tool_outputs: dict[str, list[str]],
+    known_memories: tuple[str, ...] | list[str] = (),
+) -> dict:
+    """Serialize the evidence a verifier run needs: successful outputs + memories."""
+    return {
+        "version": TRANSCRIPT_VERSION,
+        "task": task,
+        "tool_outputs": {
+            name: [str(text) for text in tool_outputs[name]]
+            for name in sorted(tool_outputs)
+        },
+        "known_memories": [str(name) for name in known_memories],
+    }
+
+
+def parse_transcript(payload: object) -> tuple[str, dict[str, list[str]], tuple[str, ...]]:
+    """Validate a saved transcript; raise ValueError with a user-facing reason."""
+    if not isinstance(payload, dict):
+        raise ValueError("transcript must be a JSON object")
+    version = payload.get("version")
+    if type(version) is not int or version != TRANSCRIPT_VERSION:
+        raise ValueError(f"unsupported transcript version: {version!r}")
+    task = payload.get("task", "")
+    if not isinstance(task, str):
+        raise ValueError("transcript.task must be a string")
+    raw_outputs = payload.get("tool_outputs")
+    if not isinstance(raw_outputs, dict):
+        raise ValueError(
+            "transcript.tool_outputs must be an object of tool name -> list of outputs"
+        )
+    outputs: dict[str, list[str]] = {}
+    for name, values in raw_outputs.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("transcript.tool_outputs keys must be tool names")
+        if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+            raise ValueError(
+                f"transcript.tool_outputs[{name!r}] must be a list of strings"
+            )
+        outputs[name] = list(values)
+    raw_known = payload.get("known_memories", [])
+    if not isinstance(raw_known, list) or not all(isinstance(item, str) for item in raw_known):
+        raise ValueError("transcript.known_memories must be a list of strings")
+    return task, outputs, tuple(raw_known)
+
+
+def _structural_change_errors(change, repo: Path) -> list[str]:
+    """Check a causal change against the repository itself, not just the transcript."""
+    errors: list[str] = []
+    commit = change.commit.strip()
+    short = commit[:7]
+    try:
+        if not commit_exists(repo, commit):
+            return [f"causal_change.commit {short} does not exist in repository {repo}"]
+        paths = changed_paths(repo, commit)
+        if not paths:
+            errors.append(
+                f"causal_change.commit {short} does not change any file in the repository"
+            )
+        if change.path:
+            rel = normalize_relpath(change.path)
+            if rel not in paths:
+                shown = ", ".join(paths[:6])
+                if len(paths) > 6:
+                    shown += f", +{len(paths) - 6} more"
+                errors.append(
+                    f"causal_change: commit {short} did not change {rel} in the "
+                    f"repository (changed: {shown or 'none'})"
+                )
+            elif change.symbol:
+                content = read_at_commit(repo, commit, rel)
+                if not has_symbol(change.symbol, content):
+                    errors.append(
+                        f"causal_change.symbol {change.symbol!r} is not a "
+                        f"token-boundary symbol in {rel} at {short}"
+                    )
+        elif change.symbol:
+            diff = show_change(repo, commit)
+            if not has_symbol(change.symbol, diff):
+                errors.append(
+                    f"causal_change.symbol {change.symbol!r} is not a "
+                    f"token-boundary symbol in commit {short}'s diff"
+                )
+    except GitError as exc:
+        errors.append(f"causal_change: could not verify against repository: {exc}")
+    return errors
+
+
 def verify_report(
     report: IncidentReport,
     tool_outputs: dict[str, list[str]],
     known_memories: tuple[str, ...] = (),
+    *,
+    repo: Path | str | None = None,
 ) -> list[str]:
     """Return a list of grounding errors; empty means the report is grounded."""
     errors: list[str] = []
@@ -152,6 +258,8 @@ def verify_report(
                     f"causal_change.symbol {change.symbol!r} does not appear in the "
                     "code tool output for that commit; omit it or quote a real symbol"
                 )
+        if repo is not None and _SHA_RE.match(change.commit.strip()):
+            errors.extend(_structural_change_errors(change, Path(repo).expanduser()))
 
     root_cause = report.root_cause
     for sha in _ROOT_COMMIT_RE.findall(root_cause):

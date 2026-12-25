@@ -59,6 +59,139 @@ window.CAIRN_DATA = {
       "passed": 3
     }
   },
+  "landscape": {
+    "columns": [
+      {
+        "id": "saas",
+        "label": "Hosted AI SRE",
+        "sub": "incident.io, Resolve.ai, Traversal, Rootly, NeuBird"
+      },
+      {
+        "id": "oss",
+        "label": "OSS SRE agent",
+        "sub": "HolmesGPT (CNCF Sandbox, Apache-2.0)"
+      },
+      {
+        "id": "cairn",
+        "label": "Cairn",
+        "sub": "this repository"
+      }
+    ],
+    "disclosure": "Capability comparison from each product's public pages and docs, reviewed 2026-12-24; not a hands-on test. 'Not claimed' means the capability was not stated in the public material reviewed, not proof that a product lacks it. Cairn is a read-only investigation harness, not a hosted AI SRE: it has no alerting, live telemetry ingestion or autonomous remediation.",
+    "matrix": [
+      {
+        "cairn": "yes",
+        "cairn_note": "a paraphrase fails verification",
+        "capability": "Per-claim quote verified verbatim against the named tool output",
+        "oss": "not claimed",
+        "oss_note": "not stated in reviewed public docs",
+        "saas": "partial",
+        "saas_note": "evidence-backed findings and audit trails are claimed; no public tamper verifier"
+      },
+      {
+        "cairn": "yes",
+        "cairn_note": "recomputed from the repository",
+        "capability": "Causal claim bound to a real git commit, path and symbol",
+        "oss": "not claimed",
+        "oss_note": "not stated in reviewed public docs",
+        "saas": "partial",
+        "saas_note": "change correlation is claimed; no public object-existence gate"
+      },
+      {
+        "cairn": "yes",
+        "cairn_note": "approver, report SHA-256 and revision; stale refs flagged",
+        "capability": "Approved memory bound to report hash and revalidated against git",
+        "oss": "not claimed",
+        "oss_note": "not stated in reviewed public docs",
+        "saas": "partial",
+        "saas_note": "memory and knowledge graphs are claimed; platform-side, not repo-local"
+      },
+      {
+        "cairn": "yes",
+        "cairn_note": "cassettes bound to a hash of the exact request",
+        "capability": "Deterministic offline replay with stale-cassette detection",
+        "oss": "not claimed",
+        "oss_note": "not stated in reviewed public docs",
+        "saas": "not claimed",
+        "saas_note": "no offline replay gate published"
+      },
+      {
+        "cairn": "yes",
+        "cairn_note": "optional anthropic; the static UI makes no external requests",
+        "capability": "MIT, stdlib + pydantic, no framework or vector database",
+        "oss": "partial",
+        "oss_note": "open source, but a heavier runtime with live integrations",
+        "saas": "no",
+        "saas_note": "hosted or proprietary platforms"
+      },
+      {
+        "cairn": "no",
+        "cairn_note": "read-only by design: proposes a fix, never executes it",
+        "capability": "Live observability integrations, alerting and autonomous remediation",
+        "oss": "yes",
+        "oss_note": "broad telemetry toolsets and operator mode",
+        "saas": "yes",
+        "saas_note": "the core product"
+      }
+    ],
+    "peers": [
+      {
+        "kind": "Hosted AI SRE",
+        "left_open": "Vendor-operated and hosted: evidence is a product claim, there is no public per-claim verifier to run over a transcript, no repo-resident memory revalidated against git, and no deterministic offline replay.",
+        "name": "incident.io Investigations",
+        "public_claim": "Agentic root-cause analysis on a production harness: evidence-backed findings, an adversarial review agent, an investigation timeline, sandboxed code analysis and a reviewed pull request as the only system change.",
+        "source": "incident.io/investigations (public product page)"
+      },
+      {
+        "kind": "Hosted AI SRE",
+        "left_open": "Closed autonomous platform whose accuracy numbers are vendor-run; no tamper-tested quote verifier, no git-revalidated local memory, no offline replay gate and no dependency-light self-hosted harness.",
+        "name": "Resolve.ai",
+        "public_claim": "Holds the pager, closes most pages on its own, investigates incidents and issues within guardrails, and publishes vendor lab accuracy, latency and cost comparisons.",
+        "source": "resolve.ai (public product page)"
+      },
+      {
+        "kind": "Hosted AI SRE",
+        "left_open": "Depends on deep hosted telemetry integrations; evidence lives in-product rather than in a user-runnable per-claim verifier; the Knowledge Bank is platform-side, not hash-bound to an approved report or revalidated for git staleness; no offline replay.",
+        "name": "Traversal",
+        "public_claim": "Enterprise AI SRE built on a Production World Model and Causal Search Engine: alert triage, incident RCA, self-healing and code resilience, with customer-reported accuracy case studies.",
+        "source": "traversal.com (public product page)"
+      },
+      {
+        "kind": "Hosted AI SRE / incident platform",
+        "left_open": "Memory lives inside the SaaS and is user-curated, not an in-repo Markdown note carrying an approver, report SHA-256, git revision and local revalidation; no public per-claim verifier or deterministic replay gate.",
+        "name": "Rootly Atlas",
+        "public_claim": "Atlas learns from every incident: curated memory, investigation rules, alert grouping, cross-incident patterns and MCP access from Slack, Teams and coding agents.",
+        "source": "rootly.com/ai (public product page)"
+      },
+      {
+        "kind": "Hosted AI SRE",
+        "left_open": "Closed SaaS memory and evidence graph; conclusions are not machine-checked verbatim quotes in a user-runnable verifier, memory is not revalidated against git, and there is no MIT, dependency-light offline harness.",
+        "name": "NeuBird",
+        "public_claim": "Runs the incident in chat, queries telemetry in place, ties evidence to a dependency map, stages fixes behind approval gates and remembers approved causes and fixes in a context graph.",
+        "source": "neubird.ai (public product page)"
+      },
+      {
+        "kind": "Open-source SRE agent (Apache-2.0, CNCF Sandbox)",
+        "left_open": "Agent findings are not a report that fails verification on a paraphrased quote, fake commit or phantom symbol; no git-object causal checks, no approval/report-hash/git revalidated memory, no deterministic offline cassette replay, and it needs live telemetry and a heavier runtime.",
+        "name": "HolmesGPT",
+        "public_claim": "Agentic loop over live observability and infrastructure toolsets, read-only by design, many LLM providers, operator mode and broad alert/tool integrations.",
+        "source": "github.com/HolmesGPT/holmesgpt (public README)"
+      }
+    ],
+    "proof": {
+      "memory_revalidated": 1,
+      "memory_stale_rejected": 1,
+      "replay_cases": 3,
+      "replay_passed": 3,
+      "verifier_accepted": 1,
+      "verifier_errors": 5,
+      "verifier_grounded": 1,
+      "verifier_presets": 5,
+      "verifier_rejected": 4,
+      "verifier_tampered": 4
+    },
+    "reviewed": "2026-12-24"
+  },
   "memory": {
     "approved": {
       "approved_at": "2026-12-24T00:00:00+00:00",

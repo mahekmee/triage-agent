@@ -5,16 +5,16 @@
 [![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-173-brightgreen)
+![Tests](https://img.shields.io/badge/tests-185-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-3%2F3-success)
 
 > **Core invariant:** no claim without a quote, no memory without a grounded report, no causal claim without a change.
 
-Cairn is a small, dependency-light harness for a 20–30 person engineering team that wants an agent it can audit. Every evidence item must quote an exact substring from a tool that actually ran. Every `causal_change` must name a real commit/path/symbol returned by a code tool and be backed by code-tool evidence. Every remembered incident must come from a grounded report, carry an explicit human approver, and be revalidated against the repository.
+Cairn is a small, dependency-light harness for a 20–30 person engineering team that wants an agent it can audit. Every evidence item must quote an exact substring from a tool that actually ran. Every `causal_change` must name a real commit/path/symbol returned by a code tool, be backed by code-tool evidence, and — when a repository is supplied — be checked against git for commit existence, changed path and symbol at that commit. Every remembered incident must come from a grounded report, carry an explicit human approver, embed its canonical report, and be revalidated against the repository and derived index.
 
 The package is `cairn-agent` (module `cairn`, console script `cairn`). The repository is still hosted at [github.com/mahekmee/triage-agent](https://github.com/mahekmee/triage-agent); rename the project URL when the repository itself is renamed.
 
-A self-contained static demo lives in [`ui/`](ui/): it runs a live browser mirror of the verifier on the real replay transcript and shows the evidence highlights, benchmark scorecard and approval-gated memory ledger. [`docs/AUDIT.md`](docs/AUDIT.md) records the release audit, security hardening and verification log.
+A self-contained static demo lives in [`ui/`](ui/): it runs a live browser mirror of the verifier on the real replay transcript, shows the evidence highlights, benchmark scorecard, a home-screen competitive benchmark strip and approval-gated memory ledger. [`docs/AUDIT.md`](docs/AUDIT.md) records the release audit, security hardening and verification log.
 
 ---
 
@@ -25,9 +25,9 @@ Given an alert string, Cairn:
 1. **Retrieves relevant incident memory** — ranks Markdown notes in the memory directory by token overlap plus a deterministic signature (metrics, failure class, service, path, symbol) with mild recency decay; only notes above the threshold are supplied.
 2. **Investigates with read-only tools** — telemetry (`query_logs`, `list_deploys`, `get_metric`) from a JSON fixture or the zero-dependency `files` connector (`--source-dir`), and repository tools (`read_file`, `search_code`, `recent_changes`, `show_change`, `pickaxe`, `blame`).
 3. **Runs under hard bounds** — step, token and dollar budgets; per-tool timeouts; truncated tool output; provider retries with backoff; context compaction with an in-band notice.
-4. **Validates the report twice** — first against the `IncidentReport` schema, then against the transcript with the grounding verifier.
+4. **Validates the report twice** — first against the `IncidentReport` schema, then against the transcript with the grounding verifier. `--save-report` and `--save-transcript` preserve both sides so `cairn verify` can re-check them later or in CI, with optional structural git checks against `--repo`.
 5. **Renders a reviewable report** — JSON for machines or Markdown for chat/review. It proposes an action and never executes remediation.
-6. **Remembers only with approval** — `cairn remember --approved-by <person>` revalidates the stored causal change against git, refuses overwrites, rejects explicit blame language, and records the approver, UTC approval timestamp, SHA-256 of the exact report, and retrieval signature.
+6. **Remembers only with approval** — `cairn remember --approved-by <person>` revalidates the stored causal change against git, refuses overwrites, rejects explicit blame language, and records the approver, UTC approval timestamp, SHA-256 of the exact report, the canonical report JSON itself, and retrieval signature. `cairn memory --verify` also checks that embedded report, its hash, its causal metadata and the derived `index.jsonl` row.
 
 The grounding contract in one line:
 
@@ -149,6 +149,29 @@ Roll back commit 4fd97a5 or update ops/logrotate.conf to cover /data/ingest/logs
 
 This output is validated by the grounding verifier before it is printed.
 
+### Re-verify a saved report later
+
+Triage can preserve both sides of verification: the final grounded `IncidentReport` and a versioned transcript of the task, successful tool outputs and memory notes supplied to the model.
+
+```bash
+cairn triage --replay evals/cassettes/disk_full.json \
+  --repo .demo-repo \
+  --fixture fixtures/telemetry/disk_full.json \
+  --memory-dir fixtures/memory \
+  --save-report report.json \
+  --save-transcript transcript.json \
+  --quiet --format json \
+  "Alert: ingest halted with write failures at 02:16. Investigate."
+
+cairn verify --report report.json --transcript transcript.json --repo .demo-repo
+# PASS: report is grounded in the transcript
+
+cairn verify --report report.json --transcript transcript.json \
+  --repo .demo-repo --format json
+```
+
+`cairn verify` exits `0` on a grounded report, `1` on a grounding failure and `2` on invalid input or usage. The transcript JSON (`version`, `task`, `tool_outputs`, `known_memories`) records only successful tool results; failed or denied calls are excluded. `--repo` adds structural git checks: the causal commit must exist, must have changed the named path, and the file at that commit must contain the symbol at token boundaries. Without `--repo`, verification still checks the report against the saved transcript.
+
 ### Use a live model
 
 There is no implicit mock or canned report. `cairn triage` needs either a configured live provider or `--replay`.
@@ -192,7 +215,10 @@ cairn triage --record /tmp/disk_full.json --repo .demo-repo \
 
 - **Live verifier workbench** — a browser mirror of `src/cairn/verify.py` runs on the actual tool outputs from the `disk_full` replay. Pick a grounded preset or one of four tampered reports (paraphrased quote, fabricated commit, wrong symbol, uncited memory), edit the fields and watch the verdict change. Python `verify.py` remains the enforcement point; `tests/test_ui.py` checks that both produce identical errors on every preset.
 - **Evidence strip, scorecard and memory ledger** — quotes are highlighted inside the exact tool output they came from; benchmark totals are computed from `evals/runner.py`; the approved note is written from the replay report with an approver, report SHA-256 and git revalidation, alongside a deliberately stale commit rejection and ranked prior-note retrieval.
-- **Why Cairn** — a concise explanation of the missing layer: execution platforms isolate compute, while Cairn grounds every claim in the tool transcript and keeps approval-gated, revalidatable incident memory.
+- **Home benchmark strip** - directly below the hero, `#home-benchmark` surfaces the comparison without a scroll: four proof cards (`1/1`, `4/4`, `3/3`, `1/1`) derived from the generated verifier, replay and memory runs; a proof reel; the six peer systems; the capabilities Cairn deliberately leaves open; the review date and the public-claims disclosure; and a link to the full matrix.
+- **Why Cairn** - a concise explanation of the missing layer: execution platforms isolate compute, while Cairn grounds every claim in the tool transcript and keeps approval-gated, revalidatable incident memory. The flow steps are joined by an SVG connector layer drawn from the live layout.
+- **Competitive benchmark** - a capability matrix against hosted AI SRE platforms (incident.io Investigations, Resolve.ai, Traversal, Rootly Atlas, NeuBird) and the open-source HolmesGPT agent, based on their public pages reviewed 2026-12-24. It states plainly where Cairn is `no` (live integrations, alerting, autonomous remediation), labels every cell as a public claim rather than a hands-on test, and pairs the matrix with proof counts derived from the verifier presets, replay scorecard and memory ledger. Sources and findings are recorded in [`docs/AUDIT.md`](docs/AUDIT.md#competitive-benchmark).
+- **Accessible FAQ and restrained motion** - the six-question FAQ is a button/region accordion with a CSS grid fold that still works without JavaScript. Section reveals, chip pops, a pause-on-hover/focus proof reel, a slow cadence shimmer, count-up stats, a status toast and the flow connectors respect `prefers-reduced-motion`: everything becomes static and fully visible when motion is reduced.
 
 ```bash
 python -m http.server 8000 -d ui    # then open http://127.0.0.1:8000/
@@ -222,6 +248,7 @@ The release also hardens the harness boundaries covered in [`SECURITY.md`](SECUR
 
 ```text
 cairn triage <alert...> [options]     investigate one alert
+cairn verify --report FILE --transcript FILE [--repo PATH] [--format text|json]
 cairn remember --report FILE ...      write an approved incident note
 cairn memory [query...] [--verify] [--why]  list, search or revalidate notes
 cairn forget <INC-NNN>                delete one incident note
@@ -236,6 +263,7 @@ cairn bench                           run the benchmark / eval gate
 cairn triage "Alert: ..." [--repo PATH] [--fixture PATH | --source-dir PATH]
                            [--memory-dir PATH] [--format json|markdown] [--quiet]
                            [--replay PATH | --record PATH]
+                           [--save-report PATH] [--save-transcript PATH]
 ```
 
 - Default output is the trace, a summary and the report as JSON.
@@ -245,7 +273,21 @@ cairn triage "Alert: ..." [--repo PATH] [--fixture PATH | --source-dir PATH]
 - `--source-dir PATH` uses the `files` connector instead: a directory containing `logs.txt` and/or `*.log`, `deploys.json` (list or `{"deploys": [...]}`) or `deploys.jsonl`, and `metrics.json` or `metrics/<name>.json|.csv`. Missing or malformed files yield clear empty results rather than a crash.
 - `--replay PATH` runs from a verifiable cassette (no model or network).
 - `--record PATH` runs a live provider, saves a cassette, and verifies its replay.
+- `--save-report PATH` writes the final grounded `IncidentReport` JSON only when the run produced one; otherwise it warns on stderr.
+- `--save-transcript PATH` writes the versioned transcript (`version: 1`, `task`, successful `tool_outputs`, supplied `known_memories`) for `cairn verify`. Only successfully returned tool outputs are included.
 - Exit code is `0` only when the run reaches status `ok` (and, for `--record`, verification succeeds).
+
+### `cairn verify`
+
+```text
+cairn verify --report PATH|- --transcript PATH|- [--repo PATH] [--format text|json]
+```
+
+- Re-runs the grounding verifier over a saved report and transcript; one of `--report` or `--transcript` may be `-` for stdin, not both. Inputs are size-bounded.
+- Without `--repo`, it checks source success, verbatim quotes, `ref`, causal commit/path/symbol presence in code-tool output, root-cause SHA agreement and `past_context`.
+- With `--repo`, it additionally proves the causal commit exists, changed the named path (when given), and that the file at that commit contains the symbol at token boundaries.
+- Default text prints `PASS: ...` or `FAIL: N grounding error(s)` with details. `--format json` prints `{"ok": bool, "errors": [...]}`.
+- Exit code: `0` grounded, `1` rejected, `2` invalid input, unsupported transcript version or usage error.
 
 ### `cairn remember`
 
@@ -256,7 +298,7 @@ cairn remember --report PATH|- --approved-by NAME [--resolution TEXT]
 
 - Requires a schema-valid `IncidentReport` JSON file (or `-` for stdin) and an explicit non-blank `--approved-by`.
 - Rejects ungrounded reports (no evidence), reports with an unverifiable `causal_change`, blameful or identifying language, and never overwrites an existing `INC-NNN.md`.
-- Writes a new `INC-NNN.md` into the memory directory (default `incidents/`) and prints its path.
+- Writes a new `INC-NNN.md` into the memory directory (default `incidents/`) and prints its path. The note embeds the canonical approved report JSON (`report_json`), its `report_sha256`, causal commit/path/symbol, approval timestamp and signature, and updates `index.jsonl`.
 
 ### `cairn memory`
 
@@ -267,7 +309,7 @@ cairn forget <INC-NNN> [--memory-dir PATH]
 
 - With no query, lists every note in the memory directory. With a query, shows retrieval matches using the same scoring as triage.
 - `--why` prints the retrieval score, matched terms and the stored signature (or just the signature when listing all notes).
-- `--verify` checks each stored causal change against `--repo`: the commit must exist, the recorded path must exist at that commit, and the symbol must appear in that file. A stale record makes the command exit `1` and prints `verify: STALE`.
+- `--verify` checks each stored causal change against `--repo`: the commit must exist, the recorded path must exist and have changed at that commit, and the symbol must appear there at token boundaries. For notes with embedded reports it also recomputes the canonical report hash, checks that causal metadata matches the embedded report, and matches the `index.jsonl` row to `report_sha256`. A stale record makes the command exit `1` and prints `verify: STALE`. Legacy notes without an embedded report or index row remain readable.
 - `forget INC-001` deletes one note after validating the `INC-NNN` id (it accepts `INC-001` or `INC-001.md`) and refreshes the derived `index.jsonl`. Unknown ids exit `1`.
 
 ### `cairn bench`
@@ -308,10 +350,13 @@ Schema validation proves a report is well-formed. The verifier in `src/cairn/ver
    - at least one evidence item cites a code tool;
    - the commit (and path, when supplied) appears in a code-tool result actually returned this run;
    - the symbol, when supplied, appears in that output for the matching commit;
-   - any commit SHA cited in `root_cause` must match `causal_change.commit`.
+   - any commit SHA cited in `root_cause` must match `causal_change.commit`;
+   - when a repository is supplied (`verify_report(..., repo=...)`, the loop, or `cairn verify --repo`), the commit exists, the path is among the paths that commit changed, and the file at that commit contains the symbol at token boundaries.
 4. If `past_context` is set, it must name an incident note that was supplied to the model for this run.
 
-- **Grounding contract.** Every evidence quote must be a meaningful verbatim substring of the named tool's recorded output (optional `ref` must also appear there). A causal change must cite a real commit/path/symbol from code-tool output (prefix and symbol anchors cannot match mid-token); any root-cause commit SHA must match `causal_change`; any `past_context` must name a supplied note.
+`cairn triage --save-report` and `--save-transcript` capture both sides of this check; `cairn verify` re-runs it later without a model or network. The transcript is versioned JSON (`{version: 1, task, tool_outputs, known_memories}`) and malformed or unsupported transcripts are rejected as input errors.
+
+- **Grounding contract.** Every evidence quote must be a meaningful verbatim substring of the named tool's recorded output (optional `ref` must also appear there). A causal change must cite a real commit/path/symbol from code-tool output (prefix and symbol anchors cannot match mid-token); any root-cause commit SHA must match `causal_change`; any `past_context` must name a supplied note; with a repository, git proves the commit, changed path and symbol.
 
 Schema or grounding errors are fed back to the model as a retry message. The loop retries at most twice and then ends with a first-class terminal status rather than accepting a plausible-sounding but unproven report.
 
@@ -324,9 +369,9 @@ Terminal statuses: `ok`, `invalid_output`, `ungrounded`, `budget_exhausted`, `pr
 Memory is plain Markdown with optional `---` frontmatter, so it is human-readable, diffable and git-friendly. There is no vector database or embedding service.
 
 - **Retrieval** scores notes by shared tokens across filename, frontmatter and body, plus a deterministic signature extracted at write time (metrics, failure class, service, path, symbol), with mild recency decay when a date is present. A minimum threshold keeps a single generic word from pulling an unrelated incident into every prompt. Only the top few matches are injected; no match means no memory section. `cairn memory <query> --why` prints the score, matched terms and signature.
-- **Writing** goes through `cairn remember` only. The note is created exclusively as `INC-NNN.md` (never overwriting an existing file), records the approver, UTC approval timestamp, canonical SHA-256 of the exact approved report, retrieval signature, causal commit/path/symbol and verbatim evidence quotes, and rejects blameful or identifying language. This filter is a guardrail, not a replacement for human review. A derived `index.jsonl` holds signatures/metadata; the Markdown notes remain the source of truth.
+- **Writing** goes through `cairn remember` only. The note is created exclusively as `INC-NNN.md` (never overwriting an existing file), records the approver, UTC approval timestamp, canonical SHA-256 of the exact approved report, the canonical embedded report (`report_json`), retrieval signature, causal commit/path/symbol and verbatim evidence quotes, and rejects blameful or identifying language. This filter is a guardrail, not a replacement for human review. A derived `index.jsonl` holds signatures/metadata including `report_sha256`; the Markdown notes remain the source of truth.
 - **Correction** is `cairn forget INC-NNN`, which validates the id, deletes the note and refreshes the index.
-- **Revalidation** checks stored commits against the repository during `remember` and again during `cairn memory --verify`. A note whose commit disappears or whose recorded symbol/path no longer matches is reported as stale.
+- **Revalidation** checks stored commits against the repository during `remember` and again during `cairn memory --verify`: commit existence, path changed by that commit, and symbol presence at that commit. For notes with an embedded report it also recomputes the canonical report hash, confirms causal metadata matches, and checks the `index.jsonl` row against `report_sha256`. A note whose commit disappears, whose recorded path/symbol no longer matches, or whose embedded report/index binding was altered is reported as stale. Legacy notes without these newer fields remain readable.
 
 The repository includes one example note in [`incidents/`](incidents/); the isolated fixture copy used by tests and evals lives in [`fixtures/memory/`](fixtures/memory/).
 
@@ -411,9 +456,9 @@ The example workflow is documentation, not exercised by CI; it needs a live prov
 
 ```text
 src/cairn/
-  cli.py           triage / remember / memory / forget / bench verbs
+  cli.py           triage / verify / remember / memory / forget / bench verbs
   loop.py          bounded agent loop, retries, verification integration
-  verify.py        transcript grounding verifier
+  verify.py        transcript grounding verifier + transcript serialization + repo structural checks
   output.py        IncidentReport schema + parsing
   tools.py         tool schemas, guarded dispatch, truncation
   codeintel.py     read-only git helpers (search, log, show, pickaxe, blame)

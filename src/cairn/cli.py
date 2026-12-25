@@ -2,6 +2,9 @@
 
     cairn triage "Alert: checkout error rate spiked to 35% at 14:05." --repo .
     cairn triage "..." --replay evals/cassettes/disk_full.json --format markdown
+    cairn triage "..." --replay evals/cassettes/disk_full.json \
+        --save-report report.json --save-transcript transcript.json
+    cairn verify --report report.json --transcript transcript.json --repo . [--format json]
     cairn remember --report report.json --approved-by alice --repo .
     cairn memory [query] [--verify] [--why]
     cairn forget INC-001
@@ -30,11 +33,48 @@ from cairn.memory import (
 from cairn.output import IncidentReport
 from cairn.providers import MockProvider, RecordingProvider
 from cairn.types import Budget
+from cairn.verify import build_transcript, parse_transcript, verify_report
 
 LIVE_PROVIDERS = {"anthropic", "openai-compatible", "openai_compatible", "openai", "ollama",
                   "omniroute", "lmstudio", "vllm"}
 MAX_ALERT_CHARS = 8000
 MAX_REPORT_BYTES = 1024 * 1024
+MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024
+
+
+def _read_input(path_text: str, limit: int, label: str) -> str:
+    """Read a bounded UTF-8 report/transcript file, or stdin for ``-``."""
+    if path_text == "-":
+        raw = sys.stdin.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError(f"stdin for {label} is larger than {limit} characters")
+        return raw
+    path = Path(path_text)
+    try:
+        if path.stat().st_size > limit:
+            raise ValueError(f"{label} file is larger than {limit} bytes")
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError as exc:
+        raise ValueError(f"cannot read {label}: {exc}") from exc
+    if len(data) > limit:
+        raise ValueError(f"{label} is larger than {limit} bytes")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{label} is not valid UTF-8: {exc}") from exc
+
+
+def _write_output(path_text: str, text: str, label: str) -> str | None:
+    """Write a report/transcript file; return an error message on failure."""
+    path = Path(path_text).expanduser()
+    try:
+        if path.is_dir():
+            raise OSError("path is a directory")
+        path.write_text(text, encoding="utf-8", newline="\n")
+    except OSError as exc:
+        return f"cannot write {label} to {path}: {exc}"
+    return None
 
 
 def _read_bounded_stdin(limit: int) -> str:
@@ -153,6 +193,30 @@ def _cmd_triage(args: argparse.Namespace) -> int:
         if result.raw_output:
             print(f"raw: {result.raw_output[:500]}")
 
+    if args.save_transcript:
+        transcript = build_transcript(
+            result.task or task, result.tool_outputs, result.known_memories
+        )
+        error = _write_output(
+            args.save_transcript, json.dumps(transcript, indent=2) + "\n", "transcript"
+        )
+        if error:
+            return _fail(error)
+    if args.save_report:
+        if result.report is None:
+            print(
+                "cairn: no grounded report was produced; --save-report wrote nothing",
+                file=sys.stderr,
+            )
+        else:
+            error = _write_output(
+                args.save_report,
+                result.report.model_dump_json(indent=2) + "\n",
+                "report",
+            )
+            if error:
+                return _fail(error)
+
     if recorder is not None:
         path = recorder.save()
         expected = (result.status, result.budget.steps_used if result.budget else 0)
@@ -174,6 +238,44 @@ def _cmd_triage(args: argparse.Namespace) -> int:
             return 1
 
     return 0 if result.status == "ok" else 1
+
+
+# --------------------------------------------------------------------------- #
+# verify
+# --------------------------------------------------------------------------- #
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    if args.report == "-" and args.transcript == "-":
+        return _fail("only one of --report or --transcript can be read from stdin")
+    try:
+        report_raw = _read_input(args.report, MAX_REPORT_BYTES, "report")
+        transcript_raw = _read_input(args.transcript, MAX_TRANSCRIPT_BYTES, "transcript")
+    except ValueError as exc:
+        return _fail(str(exc))
+    try:
+        report = IncidentReport.model_validate_json(report_raw)
+    except ValueError as exc:
+        return _fail(f"report is not a valid IncidentReport JSON: {exc}")
+    try:
+        payload = json.loads(transcript_raw)
+        _task, tool_outputs, known_memories = parse_transcript(payload)
+    except (json.JSONDecodeError, ValueError) as exc:
+        return _fail(f"transcript is not valid: {exc}")
+
+    repo = Path(args.repo).expanduser().resolve() if args.repo else None
+    errors = verify_report(report, tool_outputs, known_memories, repo=repo)
+    ok = not errors
+    if (args.format or "text").lower() == "json":
+        print(json.dumps({"ok": ok, "errors": errors}, indent=2))
+    elif ok:
+        print("PASS: report is grounded in the transcript")
+    else:
+        label = "error" if len(errors) == 1 else "errors"
+        print(f"FAIL: {len(errors)} grounding {label}")
+        for item in errors:
+            print(f"- {item}")
+    return 0 if ok else 1
 
 
 # --------------------------------------------------------------------------- #
@@ -279,7 +381,12 @@ def _cmd_memory(args: argparse.Namespace) -> int:
                 detail += f" signature={','.join(entry.signature)}"
             print(f"  why: {detail}")
         if args.verify:
-            ok, note = revalidate(entry.meta, Path(settings.repo_root).expanduser().resolve())
+            ok, note = revalidate(
+                entry.meta,
+                Path(settings.repo_root).expanduser().resolve(),
+                name=entry.name,
+                incidents_dir=directory,
+            )
             all_ok = all_ok and ok
             print(f"  verify: {'ok' if ok else 'STALE'} — {note}")
     return 0 if all_ok else 1
@@ -338,7 +445,29 @@ def _parser() -> argparse.ArgumentParser:
     group = t.add_mutually_exclusive_group()
     group.add_argument("--replay", help="replay a recorded cassette (no model or network)")
     group.add_argument("--record", help="record a live run to a cassette and verify it")
+    t.add_argument(
+        "--save-report", dest="save_report", default=None,
+        help="write the resulting IncidentReport JSON for `cairn verify`",
+    )
+    t.add_argument(
+        "--save-transcript", dest="save_transcript", default=None,
+        help="write the successful tool outputs and supplied memory names for `cairn verify`",
+    )
     t.set_defaults(func=_cmd_triage)
+
+    v = sub.add_parser(
+        "verify", help="verify a saved report against a saved tool-output transcript"
+    )
+    v.add_argument(
+        "--report", required=True, help="IncidentReport JSON path, or - for stdin"
+    )
+    v.add_argument(
+        "--transcript", required=True,
+        help="transcript JSON path from --save-transcript, or - for stdin",
+    )
+    v.add_argument("--repo", help="repository used to structurally verify causal_change")
+    v.add_argument("--format", choices=("text", "json"), default="text")
+    v.set_defaults(func=_cmd_verify)
 
     r = sub.add_parser("remember", help="write an approved, grounded incident note")
     r.add_argument("--report", required=True, help="IncidentReport JSON path, or - for stdin")
@@ -368,7 +497,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(argv if argv is not None else sys.argv[1:])
-    verbs = {"triage", "remember", "memory", "forget", "bench", "-h", "--help"}
+    verbs = {"triage", "verify", "remember", "memory", "forget", "bench", "-h", "--help"}
     if not argv:
         _parser().print_help()
         return 2

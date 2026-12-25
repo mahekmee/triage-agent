@@ -116,3 +116,31 @@ def test_rejects_directory_that_is_not_a_repo(tmp_path: Path) -> None:
         codeintel.recent_changes(tmp_path)
     with pytest.raises(GitError, match="does not exist"):
         codeintel.recent_changes(tmp_path / "missing")
+
+
+def test_changed_paths_and_relpath_normalization(
+    repo_root: Path, repo_shas: dict[str, str]
+) -> None:
+    disk_paths = codeintel.changed_paths(repo_root, repo_shas["disk_full"])
+    assert "src/ingest/config.py" in disk_paths
+    assert "src/orders/repository.py" not in disk_paths
+
+    deploy_paths = codeintel.changed_paths(repo_root, repo_shas["bad_deploy"])
+    assert "src/payments/client.py" in deploy_paths
+    assert "src/orders/repository.py" not in deploy_paths
+
+    assert codeintel.normalize_relpath("./src//ingest/./config.py") == "src/ingest/config.py"
+    for bad in ("", "../outside.txt", "/etc/passwd", "src/\x00x"):
+        with pytest.raises(GitError):
+            codeintel.normalize_relpath(bad)
+
+
+def test_has_symbol_requires_token_boundaries_and_literal_match() -> None:
+    source = 'LOG_DIR = "/data/ingest/logs"\nshould_retry(self)\n'
+    assert codeintel.has_symbol("LOG_DIR", source) is True
+    assert codeintel.has_symbol("should_retry", source) is True
+    assert codeintel.has_symbol("LOG", source) is False
+    assert codeintel.has_symbol("DIR", source) is False
+    assert codeintel.has_symbol("a.b", "axb") is False
+    assert codeintel.has_symbol("", source) is False
+    assert codeintel.has_symbol("-", source) is False

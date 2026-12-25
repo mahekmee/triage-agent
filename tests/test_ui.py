@@ -89,6 +89,48 @@ def test_ui_data_invariants() -> None:
     assert "deterministic scripted" in data["benchmark"]["honesty_note"]
 
 
+def test_ui_landscape_benchmark_matches_proof() -> None:
+    data = _load_data()
+    landscape = data["landscape"]
+    assert landscape["reviewed"] == "2026-12-24"
+    assert "not a hands-on test" in landscape["disclosure"]
+    assert "read-only" in landscape["disclosure"]
+
+    columns = [col["id"] for col in landscape["columns"]]
+    assert columns == ["saas", "oss", "cairn"]
+    assert len(landscape["peers"]) >= 5
+    for peer in landscape["peers"]:
+        for field in ("name", "kind", "public_claim", "left_open", "source"):
+            assert peer[field].strip()
+
+    allowed = {"yes", "partial", "no", "not claimed"}
+    assert len(landscape["matrix"]) >= 5
+    for row in landscape["matrix"]:
+        assert row["capability"].strip()
+        for col in columns:
+            assert row[col] in allowed
+            assert row[col + "_note"].strip()
+    assert any(row["cairn"] == "no" for row in landscape["matrix"])
+
+    proof = landscape["proof"]
+    presets = data["verifier"]["presets"]
+    assert proof["verifier_presets"] == len(presets) == 5
+    assert proof["verifier_grounded"] == sum(1 for p in presets if p["expected_ok"])
+    assert proof["verifier_accepted"] == proof["verifier_grounded"]
+    assert proof["verifier_tampered"] == sum(
+        1 for p in presets if not p["expected_ok"]
+    )
+    assert proof["verifier_rejected"] == proof["verifier_tampered"]
+    assert proof["verifier_errors"] == sum(
+        len(p["expected_errors"]) for p in presets
+    )
+    totals = data["benchmark"]["totals"]
+    assert proof["replay_passed"] == totals["passed"]
+    assert proof["replay_cases"] == totals["cases"]
+    assert proof["memory_revalidated"] == 1
+    assert proof["memory_stale_rejected"] == 1
+
+
 def test_generated_presets_match_python_verifier() -> None:
     data = _load_data()
     outputs = data["verifier"]["tool_outputs"]
@@ -169,8 +211,24 @@ def test_app_script_uses_existing_ids() -> None:
         "verdict",
         "benchmark",
         "scorecard-body",
+        "home-benchmark",
+        "home-benchmark-reviewed",
+        "home-benchmark-proof",
+        "home-benchmark-reel",
+        "home-benchmark-peers",
+        "home-benchmark-gap",
+        "home-benchmark-note",
+        "landscape",
+        "landscape-proof",
+        "landscape-head",
+        "landscape-body",
+        "landscape-note",
+        "landscape-peers",
         "memory-approved",
         "security",
+        "faq-list",
+        "flow-connectors",
+        "toast",
     ):
         assert section in ids
 
@@ -236,3 +294,137 @@ def test_ui_scripts_parse_with_node() -> None:
             timeout=30,
         )
         assert result.returncode == 0, result.stderr
+
+
+def test_ui_home_benchmark_hooks_and_position() -> None:
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    app = (UI / "app.js").read_text(encoding="utf-8")
+    landscape = _load_data()["landscape"]
+
+    assert html.index('id="top"') < html.index('id="home-benchmark"')
+    assert html.index('id="home-benchmark"') < html.index('class="stats-strip"')
+    assert html.index('class="stats-strip"') < html.index('id="why"')
+    assert 'href="#home-benchmark"' in html
+    assert 'href="#landscape"' in html
+    assert 'id="home-benchmark-proof" data-shimmer' in html
+
+    for field in (
+        "home-benchmark-proof",
+        "home-benchmark-reel",
+        "home-benchmark-peers",
+        "home-benchmark-gap",
+        "home-benchmark-note",
+        "home-benchmark-reviewed",
+    ):
+        assert f'byId("{field}")' in app
+
+    # The home section reads all of its facts from the generated landscape data.
+    assert "data.landscape" in app
+    assert "landscape.proof" in app
+    assert "landscape.peers" in app
+    assert "landscape.matrix" in app
+    assert "landscape.disclosure" in app
+    assert "landscape.reviewed" in app
+    assert landscape["reviewed"]
+    assert len(landscape["peers"]) == 6
+    assert all(row["capability"] for row in landscape["matrix"] if row["cairn"] == "no")
+    assert any(row["cairn"] == "no" for row in landscape["matrix"])
+    for key in (
+        "verifier_accepted",
+        "verifier_grounded",
+        "verifier_rejected",
+        "verifier_tampered",
+        "verifier_errors",
+        "replay_passed",
+        "replay_cases",
+        "memory_revalidated",
+        "memory_stale_rejected",
+    ):
+        assert isinstance(landscape["proof"][key], int)
+
+
+def test_ui_faq_accordion_is_accessible_without_native_details() -> None:
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    assert "<details" not in html
+    assert "<summary" not in html
+
+    buttons = re.findall(
+        r'<button[^>]*class="faq-toggle"[^>]*id="([^"]+)"[^>]*'
+        r'aria-expanded="(true|false)"[^>]*aria-controls="([^"]+)"[^>]*>',
+        html,
+    )
+    assert len(buttons) == 6
+    panels = dict(
+        re.findall(
+            r'<div class="faq-panel" id="([^"]+)" role="region" '
+            r'aria-labelledby="([^"]+)">',
+            html,
+        )
+    )
+    assert len(panels) == 6
+    for index, (button_id, expanded, panel_id) in enumerate(buttons):
+        assert button_id == f"faq-toggle-{index + 1}"
+        assert panel_id == f"faq-panel-{index + 1}"
+        assert panel_id in panels
+        assert panels[panel_id] == button_id
+        assert expanded == ("true" if index == 0 else "false")
+    assert html.count('class="faq-item is-open"') == 1
+    assert 'id="faq-panel-1" role="region" aria-labelledby="faq-toggle-1"' in html
+
+    styles = (UI / "styles.css").read_text(encoding="utf-8")
+    assert ".faq-panel {" in styles
+    assert "grid-template-rows: 0fr" in styles
+    assert "grid-template-rows: 1fr" in styles
+    assert ".faq-panel-inner" in styles
+    assert "overflow: hidden" in styles
+
+
+def test_ui_motion_hooks_keep_monochrome_reduced_motion_fallbacks() -> None:
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    app = (UI / "app.js").read_text(encoding="utf-8")
+    styles = (UI / "styles.css").read_text(encoding="utf-8")
+
+    assert re.search(
+        r'<div class="flow-wrap"[^>]*>\s*'
+        r'<svg class="flow-connectors" id="flow-connectors" '
+        r'aria-hidden="true" focusable="false"></svg>\s*<ol class="flow"',
+        html,
+    )
+    assert 'document.createElementNS(svg.namespaceURI, "path")' in app
+    assert 'setAttribute("pathLength", "1")' in app
+    assert "ResizeObserver" in app
+    assert "IntersectionObserver" in app
+    assert "prefers-reduced-motion: reduce" in app
+    assert "setupHomeBenchmark" in app and "setupFaq" in app
+    assert "setupReveal" in app and "setupShimmer" in app
+    assert "setupProofReels" in app and "setupCountUps" in app
+    assert "setupFlowConnectors" in app
+
+    # Animations stay within the monochrome palette and pause when out of view.
+    assert "animation-play-state: paused" in styles
+    assert "@keyframes proof-reel-scroll" in styles
+    assert "@keyframes card-shimmer" in styles
+    assert "stroke-dashoffset: 0.25s" not in styles
+    assert "transition: stroke-dashoffset 0.25s cubic-bezier(0.3, 0.7, 0.2, 1)" in styles
+    assert "opacity 0.18s ease-out" in styles
+    assert "transition: grid-template-rows" in styles
+    assert "transition:\n    opacity 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)" in styles
+    assert ".toast.show" in styles
+    assert ".score-totals[data-shimmer].in .total-card::after" in styles
+
+    reduce = styles[styles.index("@media (prefers-reduced-motion: reduce)") :]
+    for needle in (
+        "animation: none !important",
+        "transition: none !important",
+        "opacity: 1 !important",
+        "transform: none !important",
+        "stroke-dashoffset: 0 !important",
+        "width: auto",
+        "flex-wrap: wrap",
+        "display: none !important",
+    ):
+        assert needle in reduce, f"reduced-motion block missing {needle}"
+
+    # No new external or third-party assets slipped into the page.
+    assert "url(" not in styles
+    assert "connect-src 'none'" in html

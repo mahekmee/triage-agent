@@ -24,12 +24,14 @@
   │   end_turn ──► parse IncidentReport schema                  │
   │      schema error ──► retry with validation feedback        │
   │      schema ok ──► verify_report against actual tool output │
+  │         (pass repo_root for structural git checks)          │
   │         grounding error ──► retry with errors (max 2)       │
-  │         ok ──► AgentResult(status="ok", report=...)         │
+  │         ok ──► AgentResult(status="ok", report=...,         │
+  │                       task=, tool_outputs=, known_memories=) │
   └──────────────────────────────────────────────────────────────┘
 ```
 
-Every terminal path returns an `AgentResult` with a status; model, tool or provider failures do not raise out of `run()`.
+Every terminal path returns an `AgentResult` with a status; model, tool or provider failures do not raise out of `run()`. `AgentResult` also carries the task, the successful-only `tool_outputs` map and supplied `known_memories` so `cairn triage --save-report/--save-transcript` can persist exactly what the verifier saw.
 
 The loop is bounded on steps, tokens and dollars (`Budget`). Provider retries use exponential backoff with jitter and do not consume a step. Context compaction preserves the head and recent tail and inserts a notice telling the model that earlier tool output was summarized, so it does not silently repeat work.
 
@@ -41,9 +43,20 @@ The loop is bounded on steps, tokens and dollars (`Budget`). Provider retries us
    - each `evidence[].quote` is a verbatim substring of that source's recorded output;
    - `causal_change.commit` is a 7–40 character hex SHA, is backed by at least one code-tool evidence item, and appears with its path (and symbol, when given) in code-tool output from this run;
    - commit SHAs cited in `root_cause` agree with `causal_change.commit`, if one is set;
+   - when a repository is supplied (`repo=...`), the causal commit exists, the path is in the paths that commit changed (`changed_paths`), and the file at that commit contains the symbol at token boundaries (`has_symbol`);
    - `past_context` names an incident note that was supplied for this run.
 
 Failures become a feedback message and trigger at most two output retries. Exhausted schema retries end in `invalid_output`; exhausted grounding retries end in `ungrounded`. Neither returns an unverified report.
+
+## Standalone verification and transcripts
+
+`cairn triage --save-report PATH --save-transcript PATH` writes the final grounded report and a versioned transcript:
+
+```json
+{"version": 1, "task": "...", "tool_outputs": {"query_logs": ["..."]}, "known_memories": ["incident-...md"]}
+```
+
+Only successful tool outputs are recorded. `verify.build_transcript` / `parse_transcript` produce and validate the format (version, types, lists of strings, size bounds at the CLI). `cairn verify --report FILE --transcript FILE [--repo PATH] [--format text|json]` re-runs `verify_report` with no model or network. Without `--repo` it performs transcript grounding; with `--repo` it adds the git structural checks. One input may be `-` for stdin, not both. Exit codes are `0` pass, `1` rejected, `2` malformed/unsupported input or usage error.
 
 ## Why the seams are where they are
 
@@ -76,7 +89,7 @@ registry.dispatch_with_timeout
 - Tools are deny-by-default: only `Policy.allowed_tools` are advertised and dispatchable.
 - `read_file` resolves paths with `Path.resolve()` and verifies containment in the configured repository root, blocking `..`, NUL and symlink escapes.
 - `run_cmd` is disabled by default, requires `CAIRN_ALLOW_RUN_CMD=1`, validates argv length/types, uses an argv allowlist, runs without a shell, uses a scrubbed environment with `cwd` confined to the sandbox, bounds captured output and is not advertised when disabled.
-- Code tools (`src/cairn/codeintel.py`) call git with an argv list, a scrubbed environment (literal pathspecs, no prompt, global/system config disabled, host `GIT_*` knobs dropped), a wall-clock timeout and bounded output/commit reads. They reject absolute/`..`/drive/UNC paths, validate commit SHAs and search patterns, and omit author identity.
+- Code tools (`src/cairn/codeintel.py`) call git with an argv list, a scrubbed environment (literal pathspecs, no prompt, global/system config disabled, host `GIT_*` knobs dropped), a wall-clock timeout and bounded output/commit reads. They reject absolute/leading-slash/backslash/`..`/drive/UNC/NUL paths (`normalize_relpath`), validate commit SHAs and search patterns, expose `changed_paths` and token-boundary `has_symbol`, and omit author identity.
 - Tool failures are returned to the model as observations, never raised into the loop.
 - Telemetry, memory notes, provider URLs/responses, cassettes and CLI inputs are size/time bounded and schema-validated; symlinked or oversized memory/index targets are refused. See `SECURITY.md` and `docs/AUDIT.md`.
 
@@ -91,9 +104,9 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 - Notes are Markdown with optional `---` frontmatter (`id`, `date`, `severity`, `approved_by`, `approved_at`, `report_sha256`, `signature`, causal commit/path/symbol). A derived `index.jsonl` mirrors signatures and metadata; Markdown stays canonical.
 - The signature is extracted deterministically at write time from the report: metric names, failure class, service, causal path and symbol.
 - Retrieval tokenizes the alert, note filename, non-signature frontmatter and body, adds signature overlap and mild date-based recency decay; requires a minimum score so one generic word cannot inject unrelated history; and injects only the top matches. `cairn memory --why` prints the score, matched terms and signature.
-- Writes happen only through `cairn remember` / `memory.write_incident`, require a non-blank approver, require evidence, record the approval timestamp and canonical report SHA-256, and use exclusive create (`open("x")`) for `INC-NNN.md` so an existing note is never overwritten. `cairn forget INC-NNN` removes a note and refreshes the index.
+- Writes happen only through `cairn remember` / `memory.write_incident`, require a non-blank approver, require evidence, record the approval timestamp and canonical report SHA-256, embed the canonical approved report (`report_json`) in frontmatter, and use exclusive create (`open("x")`) for `INC-NNN.md` so an existing note is never overwritten. `cairn forget INC-NNN` removes a note and refreshes the index.
 - A blameless-language filter rejects explicit blame and identifying-person patterns; ordinary system phrases such as "caused by log rotation" pass.
-- Stored causal changes are revalidated against the git repository on write and by `cairn memory --verify`. Commit existence, file readability at that commit, and symbol presence are checked.
+- Stored causal changes are revalidated against the git repository on write and by `cairn memory --verify`: commit existence, path in the commit's changed paths, readability at that commit, and symbol presence at token boundaries. For notes with an embedded report, revalidation also recomputes the canonical report hash, confirms `causal_commit`/`causal_path`/`causal_symbol` match the embedded report, and requires the derived `index.jsonl` row for that note to carry the same `report_sha256`. Legacy notes without these fields remain readable; notes are size-capped at `MAX_NOTE_BYTES` (1 MiB).
 
 ## Record / replay
 
@@ -103,9 +116,17 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 
 ## Static UI and data regeneration
 
-`scripts/build_ui_data.py` is a deterministic generator (no wall-clock timestamps or temp paths) that builds the demo repo, replays `disk_full`, runs `verify_report` over one grounded and four tampered presets, writes/revalidates an approved memory note in a temporary directory, runs the benchmark scorecard and emits `ui/data.js`; `--check` verifies freshness in tests, CI and `scripts/verify.py`.
+`scripts/build_ui_data.py` is a deterministic generator (no wall-clock timestamps or temp paths) that builds the demo repo, replays `disk_full`, runs `verify_report` over one grounded and four tampered presets, writes/revalidates an approved memory note in a temporary directory (passing its name and directory for index binding), runs the benchmark scorecard, reads the successful `AgentResult.tool_outputs`, and derives the `landscape.proof` counts from those runs before emitting `ui/data.js`; `--check` verifies freshness in tests, CI and `scripts/verify.py`.
 
-`ui/` is a static self-contained page with a strict CSP meta, no inline scripts/styles/handlers and no external requests. `ui/app.js` renders with `textContent`; `ui/verifier.js` mirrors `src/cairn/verify.py` for the demo workbench and is checked against the Python verifier on every preset by `tests/test_ui.py`. Python remains the enforcement point. `.github/workflows/pages.yml` deploys `ui/` from `main`; `docs/AUDIT.md` records the UI design, browser checks and verification log.
+`ui/` is a static self-contained page with a strict CSP meta, no inline scripts/styles/handlers and no external requests. `ui/app.js` renders with `textContent` only, including `#home-benchmark` (four proof cards, a duplicated-and-`aria-hidden` proof reel, six peer pills, gap line, disclosure and reviewed date, all from `data.landscape`) and the generated competitive `#landscape` matrix; `ui/verifier.js` mirrors `src/cairn/verify.py` for the demo workbench and is checked against the Python verifier on every preset by `tests/test_ui.py`. Python remains the enforcement point. `.github/workflows/pages.yml` deploys `ui/` from `main`; `docs/AUDIT.md` records the UI design, competitive sources, browser checks and verification log.
+
+### UI motion, connectors and accessibility
+
+- **FAQ accordion**: button toggles (`aria-expanded`/`aria-controls`) control `role="region"` panels with `aria-hidden` and `inert` managed in JS; the CSS grid-row fold animates open/closed, while no-JS keeps panels open and `html.js` enables the collapsed state. Only one item starts open; clicking it again closes all.
+- **Flow connectors**: `#flow-connectors` is a static inline `<svg>` in `.flow-wrap`; JS creates `path` elements with `document.createElementNS(svg.namespaceURI, "path")` (no `xmlns` URL literal), `pathLength=1`, routed center-to-center on a row or orthogonally through the row gap, and redrawn on `ResizeObserver`, window resize, font load and load. The CSS stroke-dash animation runs when the wrapper intersects.
+- **Motion**: `.js [data-reveal]` reveals and chip/pill pops trigger via `IntersectionObserver`; `[data-shimmer]` runs a slow monochrome sweep with stagger; the proof reel scrolls only while in view and pauses on hover/focus; numeric `.stat strong, .total-card strong` count up when visible; toast announcements slide in from verifier actions. All motion is pure CSS/vanilla JS with no dependencies.
+- **Reduced motion**: `prefers-reduced-motion: reduce` disables animations/transitions, forces reveals, chips and connectors to their final visible state, hides the duplicate reel group and wraps the remaining facts statically, and hides the shimmer. `app.js` also skips observers/count-ups when reduced motion is requested.
+- **Security posture**: all dynamic strings are set with `textContent`; no `innerHTML`, `eval`, inline handlers or external URLs/assets; tests assert CSP/self-containment and absence of third-party references.
 
 ## Demo repository and evals
 
@@ -123,6 +144,7 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 6. The model is told when context was compacted.
 7. Deny-by-default: absence from `allowed_tools` means a tool cannot run.
 8. No claim without a quote, no memory without a grounded report, no causal claim without a change.
+9. A saved report re-verifies against its transcript without a model; with a repository, structural causal facts (commit, changed path, token-boundary symbol) are proven against git and a remembered report's hash and index binding must match.
 
 Each invariant has tests under `tests/`. If you change one, change its test and explain why in the commit body.
 

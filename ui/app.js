@@ -8,12 +8,34 @@
 (function () {
   "use strict";
 
+  document.documentElement.classList.add("js");
+
   var data = window.CAIRN_DATA;
   var verifier = window.CairnVerifier;
   if (!data || !verifier) return;
 
   function byId(id) {
     return document.getElementById(id);
+  }
+
+  function reducedMotion() {
+    return !!(
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  var toastTimer = null;
+
+  function announce(message) {
+    var toast = byId("toast");
+    if (!toast) return;
+    toast.textContent = message;
+    toast.classList.add("show");
+    if (toastTimer) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function () {
+      toast.classList.remove("show");
+    }, 2800);
   }
 
   function make(tag, className, text) {
@@ -315,7 +337,7 @@
     status.className = "mono small status-note " + tone;
   }
 
-  function runVerifier() {
+  function runVerifier(announceResult) {
     var preset = presetById[activePresetId];
     if (!preset) return;
     var fields = readFields();
@@ -326,9 +348,16 @@
       data.verifier.known_memories
     );
     renderVerdict(errors, preset, fields);
+    if (announceResult) {
+      announce(
+        errors.length
+          ? "Verifier: FAIL · " + plural(errors.length, "grounding error", "grounding errors")
+          : "Verifier: PASS · every claim grounded"
+      );
+    }
   }
 
-  function selectPreset(id) {
+  function selectPreset(id, silent) {
     var preset = presetById[id];
     if (!preset) return;
     activePresetId = id;
@@ -343,6 +372,13 @@
       }
     );
     runVerifier();
+    if (!silent) {
+      announce(
+        "Preset loaded: " +
+          preset.label +
+          (preset.expected_ok ? " · PASS" : " · FAIL")
+      );
+    }
   }
 
   function setupVerifier() {
@@ -370,7 +406,7 @@
     if (form) {
       form.addEventListener("submit", function (event) {
         event.preventDefault();
-        runVerifier();
+        runVerifier(true);
       });
     }
     var reset = byId("reset-preset");
@@ -387,7 +423,7 @@
     );
 
     if (data.verifier.presets.length) {
-      selectPreset(data.verifier.presets[0].id);
+      selectPreset(data.verifier.presets[0].id, true);
     }
   }
 
@@ -500,6 +536,183 @@
 
     var note = byId("scorecard-note");
     if (note) note.textContent = data.benchmark.honesty_note;
+  }
+
+  /* ------------------------------------------------------------ landscape */
+
+  function proofCardSpecs(proof) {
+    return [
+      {
+        label: "Grounded accepted",
+        value: proof.verifier_accepted + "/" + proof.verifier_grounded,
+        sub: "grounded presets pass verification",
+      },
+      {
+        label: "Tampered rejected",
+        value: proof.verifier_rejected + "/" + proof.verifier_tampered,
+        sub: proof.verifier_errors + " grounding errors caught",
+      },
+      {
+        label: "Replay gate",
+        value: proof.replay_passed + "/" + proof.replay_cases,
+        sub: "offline cassettes, no model key",
+      },
+      {
+        label: "Memory revalidated",
+        value: proof.memory_revalidated + "/1",
+        sub: "stale detection: " + proof.memory_stale_rejected + "/1 rejected",
+      },
+    ];
+  }
+
+  function renderProofCards(node, proof) {
+    if (!node) return;
+    clear(node);
+    proofCardSpecs(proof).forEach(function (card) {
+      node.appendChild(totalCard(card.label, card.value, card.sub));
+    });
+  }
+
+  function setupHomeBenchmark() {
+    var landscape = data.landscape;
+    if (!landscape) return;
+    var proof = landscape.proof || {};
+
+    renderProofCards(byId("home-benchmark-proof"), proof);
+
+    var reel = byId("home-benchmark-reel");
+    if (reel) {
+      clear(reel);
+      var facts = [
+        proof.verifier_accepted + "/" + proof.verifier_grounded + " grounded accepted",
+        proof.verifier_rejected +
+          "/" +
+          proof.verifier_tampered +
+          " tampered rejected · " +
+          plural(proof.verifier_errors, "grounding error", "grounding errors"),
+        proof.replay_passed + "/" + proof.replay_cases + " replay cases passed",
+        proof.memory_revalidated + "/1 memory revalidated",
+        proof.memory_stale_rejected + "/1 stale rejected",
+      ];
+      [false, true].forEach(function (duplicate) {
+        var group = make(
+          "div",
+          "proof-reel-group" + (duplicate ? " proof-reel-dup" : "")
+        );
+        if (duplicate) group.setAttribute("aria-hidden", "true");
+        facts.forEach(function (fact) {
+          group.appendChild(make("span", "proof-fact mono", fact));
+        });
+        reel.appendChild(group);
+      });
+    }
+
+    var peers = byId("home-benchmark-peers");
+    if (peers) {
+      clear(peers);
+      (landscape.peers || []).forEach(function (peer) {
+        peers.appendChild(make("span", "peer-pill mono", peer.name));
+      });
+    }
+
+    var gap = byId("home-benchmark-gap");
+    if (gap) {
+      var gaps = (landscape.matrix || [])
+        .filter(function (row) {
+          return row.cairn === "no";
+        })
+        .map(function (row) {
+          return row.capability + " — " + row.cairn_note;
+        });
+      gap.textContent = gaps.length
+        ? "Left open by design: " + gaps.join("; ") + "."
+        : "";
+    }
+
+    var note = byId("home-benchmark-note");
+    if (note) note.textContent = landscape.disclosure;
+
+    var reviewed = byId("home-benchmark-reviewed");
+    if (reviewed) {
+      reviewed.textContent = "Competitive benchmark · reviewed " + landscape.reviewed;
+    }
+  }
+
+  function capabilityCell(state, noteText) {
+    var cell = make("div", "cell-stack cap-cell");
+    append(
+      cell,
+      make("span", "cap-state cap-" + String(state).replace(/\s+/g, "-"), state),
+      make("span", "cell-sub", noteText)
+    );
+    return cell;
+  }
+
+  function setupLandscape() {
+    var landscape = data.landscape;
+    if (!landscape) return;
+
+    var proofNode = byId("landscape-proof");
+    renderProofCards(proofNode, landscape.proof);
+
+    var head = byId("landscape-head");
+    if (head) {
+      clear(head);
+      var corner = make("th", "", "Cairn capability");
+      corner.setAttribute("scope", "col");
+      head.appendChild(corner);
+      (landscape.columns || []).forEach(function (col) {
+        var th = document.createElement("th");
+        th.setAttribute("scope", "col");
+        append(
+          th,
+          make("span", "cap-col-label", col.label),
+          make("span", "cap-col-sub", col.sub)
+        );
+        head.appendChild(th);
+      });
+    }
+
+    var body = byId("landscape-body");
+    if (body) {
+      clear(body);
+      (landscape.matrix || []).forEach(function (row) {
+        var tr = document.createElement("tr");
+        var capTd = document.createElement("td");
+        capTd.appendChild(make("span", "cap-name", row.capability));
+        tr.appendChild(capTd);
+        (landscape.columns || []).forEach(function (col) {
+          var td = document.createElement("td");
+          td.appendChild(
+            capabilityCell(row[col.id], row[col.id + "_note"] || "")
+          );
+          tr.appendChild(td);
+        });
+        body.appendChild(tr);
+      });
+    }
+
+    var note = byId("landscape-note");
+    if (note) note.textContent = landscape.disclosure;
+
+    var peersNode = byId("landscape-peers");
+    if (peersNode) {
+      clear(peersNode);
+      (landscape.peers || []).forEach(function (peer) {
+        var card = make("article", "card peer-card");
+        append(
+          card,
+          make("p", "kicker", peer.kind),
+          make("h3", "", peer.name),
+          make("p", "peer-label", "Public claim"),
+          make("p", "peer-text", peer.public_claim),
+          make("p", "peer-label", "Left open for Cairn"),
+          make("p", "peer-text", peer.left_open),
+          make("p", "peer-source mono", peer.source)
+        );
+        peersNode.appendChild(card);
+      });
+    }
   }
 
   /* --------------------------------------------------------------- memory */
@@ -652,12 +865,308 @@
     }
   }
 
+  /* ------------------------------------------------------------- motion */
+
+  function setupFaq() {
+    var list = byId("faq-list");
+    if (!list) return;
+    var items = Array.prototype.slice.call(list.querySelectorAll(".faq-item"));
+
+    function setOpen(item, open) {
+      item.classList.toggle("is-open", open);
+      var button = item.querySelector(".faq-toggle");
+      var panel = item.querySelector(".faq-panel");
+      if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
+      if (panel) {
+        if (open) {
+          panel.removeAttribute("aria-hidden");
+          panel.removeAttribute("inert");
+        } else {
+          panel.setAttribute("aria-hidden", "true");
+          panel.setAttribute("inert", "");
+        }
+      }
+    }
+
+    items.forEach(function (item) {
+      setOpen(item, item.classList.contains("is-open"));
+      var button = item.querySelector(".faq-toggle");
+      if (!button) return;
+      button.addEventListener("click", function () {
+        var wasOpen = item.classList.contains("is-open");
+        items.forEach(function (other) {
+          setOpen(other, other === item && !wasOpen);
+        });
+      });
+    });
+  }
+
+  function setupReveal() {
+    var nodes = Array.prototype.slice.call(
+      document.querySelectorAll("[data-reveal]")
+    );
+    if (!nodes.length) return;
+    if (reducedMotion() || !window.IntersectionObserver) {
+      nodes.forEach(function (node) {
+        node.classList.add("in");
+      });
+      return;
+    }
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add("in");
+          observer.unobserve(entry.target);
+        });
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -6% 0px" }
+    );
+    nodes.forEach(function (node) {
+      observer.observe(node);
+    });
+  }
+
+  function setupShimmer() {
+    var nodes = Array.prototype.slice.call(
+      document.querySelectorAll("[data-shimmer]")
+    );
+    if (!nodes.length) return;
+    if (!window.IntersectionObserver) {
+      nodes.forEach(function (node) {
+        node.classList.add("in");
+      });
+      return;
+    }
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          entry.target.classList.toggle("in", entry.isIntersecting);
+        });
+      },
+      { threshold: 0.15 }
+    );
+    nodes.forEach(function (node) {
+      observer.observe(node);
+    });
+  }
+
+  function setupProofReels() {
+    var wraps = Array.prototype.slice.call(
+      document.querySelectorAll(".proof-reel-wrap")
+    );
+    if (!wraps.length) return;
+    if (!window.IntersectionObserver) {
+      wraps.forEach(function (wrap) {
+        wrap.classList.add("in");
+      });
+      return;
+    }
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          entry.target.classList.toggle("in", entry.isIntersecting);
+        });
+      },
+      { threshold: 0.05 }
+    );
+    wraps.forEach(function (wrap) {
+      observer.observe(wrap);
+    });
+  }
+
+  function setupCountUps() {
+    if (reducedMotion() || !window.requestAnimationFrame) return;
+    var nodes = Array.prototype.slice.call(
+      document.querySelectorAll(".stat strong, .total-card strong")
+    );
+    var targets = [];
+    nodes.forEach(function (node) {
+      var text = (node.textContent || "").trim();
+      if (!/^\d+(?:\/\d+)?$/.test(text)) return;
+      var finalParts = text.split("/").map(Number);
+      targets.push({ node: node, finalParts: finalParts, done: false });
+      node.textContent = finalParts
+        .map(function () {
+          return "0";
+        })
+        .join("/");
+    });
+    if (!targets.length) return;
+
+    function render(item, values) {
+      item.node.textContent = values.join("/");
+    }
+
+    function animate(item) {
+      if (item.done) return;
+      item.done = true;
+      var start = null;
+      var duration = 720;
+      function step(now) {
+        if (start === null) start = now;
+        var progress = Math.min(1, (now - start) / duration);
+        var eased = 1 - Math.pow(1 - progress, 3);
+        render(
+          item,
+          item.finalParts.map(function (value) {
+            return Math.round(value * eased);
+          })
+        );
+        if (progress < 1) window.requestAnimationFrame(step);
+        else render(item, item.finalParts);
+      }
+      window.requestAnimationFrame(step);
+    }
+
+    if (!window.IntersectionObserver) {
+      targets.forEach(animate);
+      return;
+    }
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          targets.forEach(function (target) {
+            if (target.node === entry.target) animate(target);
+          });
+          observer.unobserve(entry.target);
+        });
+      },
+      { threshold: 0.35 }
+    );
+    targets.forEach(function (target) {
+      observer.observe(target.node);
+    });
+  }
+
+  function setupFlowConnectors() {
+    var svg = byId("flow-connectors");
+    if (!svg) return;
+    var wrap = svg.parentNode;
+    var steps = Array.prototype.slice.call(
+      document.querySelectorAll(".flow .flow-step")
+    );
+    if (!steps.length) return;
+
+    function draw() {
+      while (svg.firstChild) svg.removeChild(svg.firstChild);
+      var bounds = wrap.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      var rects = steps.map(function (step) {
+        var rect = step.getBoundingClientRect();
+        return {
+          left: rect.left - bounds.left,
+          right: rect.right - bounds.left,
+          top: rect.top - bounds.top,
+          bottom: rect.bottom - bounds.top,
+          cx: rect.left - bounds.left + rect.width / 2,
+          cy: rect.top - bounds.top + rect.height / 2,
+        };
+      });
+      for (var i = 0; i < rects.length - 1; i += 1) {
+        var a = rects[i];
+        var b = rects[i + 1];
+        var d;
+        if (Math.abs(a.cy - b.cy) < 4) {
+          d =
+            "M " +
+            a.cx.toFixed(1) +
+            " " +
+            a.cy.toFixed(1) +
+            " L " +
+            b.cx.toFixed(1) +
+            " " +
+            b.cy.toFixed(1);
+        } else {
+          var gap = Math.max(4, b.top - a.bottom);
+          var midY = a.bottom + gap / 2;
+          d =
+            "M " +
+            a.cx.toFixed(1) +
+            " " +
+            a.cy.toFixed(1) +
+            " L " +
+            a.cx.toFixed(1) +
+            " " +
+            midY.toFixed(1) +
+            " L " +
+            b.cx.toFixed(1) +
+            " " +
+            midY.toFixed(1) +
+            " L " +
+            b.cx.toFixed(1) +
+            " " +
+            b.cy.toFixed(1);
+        }
+        var path = document.createElementNS(svg.namespaceURI, "path");
+        path.setAttribute("d", d);
+        path.setAttribute("pathLength", "1");
+        path.setAttribute("aria-hidden", "true");
+        svg.appendChild(path);
+      }
+    }
+
+    var frame = null;
+    function schedule() {
+      if (frame !== null && window.cancelAnimationFrame) {
+        window.cancelAnimationFrame(frame);
+      }
+      if (window.requestAnimationFrame) {
+        frame = window.requestAnimationFrame(function () {
+          frame = null;
+          draw();
+        });
+      } else {
+        draw();
+      }
+    }
+
+    draw();
+    if (window.ResizeObserver) {
+      var resizeObserver = new ResizeObserver(schedule);
+      resizeObserver.observe(wrap);
+      steps.forEach(function (step) {
+        resizeObserver.observe(step);
+      });
+    }
+    window.addEventListener("resize", schedule);
+    if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+      document.fonts.ready.then(schedule);
+    }
+    window.addEventListener("load", schedule);
+
+    if (reducedMotion() || !window.IntersectionObserver) {
+      wrap.classList.add("in");
+    } else {
+      var observer = new IntersectionObserver(
+        function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            wrap.classList.add("in");
+            observer.disconnect();
+          });
+        },
+        { threshold: 0.2 }
+      );
+      observer.observe(wrap);
+    }
+  }
+
   function init() {
     setupShowcase();
     setupVerifier();
     setupEvidence();
     setupBenchmark();
+    setupHomeBenchmark();
+    setupLandscape();
     setupMemory();
+    setupFaq();
+    setupReveal();
+    setupShimmer();
+    setupProofReels();
+    setupCountUps();
+    setupFlowConnectors();
   }
 
   if (document.readyState === "loading") {

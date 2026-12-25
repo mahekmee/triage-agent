@@ -1,9 +1,9 @@
 # Cairn v0.2 release audit
 
-**Date:** 2026-12-24
-**Scope:** `feat/cairn-v0.2` (`cairn-agent` 0.2.0 plus Unreleased) and the new
-static UI in `ui/`.
-**Method:** source and test review and local offline runs. This is an engineering
+**Date:** 2026-12-24 (updated 2026-12-25 after the product-gap and home-benchmark pass)
+**Scope:** `feat/competitive-benchmark` (`cairn-agent` 0.2.0 plus Unreleased),
+`src/cairn/` product additions, and the static UI in `ui/`.
+**Method:** source and test review, local offline runs, and headless Edge/CDP checks. This is an engineering
 release audit, not a third-party penetration test.
 
 There is no `docs/PLAN.md` in the repository. The plan of record is the
@@ -15,9 +15,11 @@ claimed feature to its implementation and verification.
 ## 1. Plan completeness
 
 **Verdict: complete.** Every Unreleased and 0.2.0 item maps to code and passing
-tests. Two areas were not previously covered by the plan and were added during
-this pass: the security hardening regression suite (`tests/test_security.py`)
-and the static UI (`ui/` + `scripts/build_ui_data.py` + `tests/test_ui.py`).
+tests. Areas added during the audit and follow-up pass: the security hardening
+regression suite (`tests/test_security.py`), the static UI (`ui/` +
+`scripts/build_ui_data.py` + `tests/test_ui.py`), standalone transcript
+verification with structural git checks (`cairn verify`), memory report/index
+binding, and the home-screen benchmark strip with accessible motion.
 
 ### Unreleased items
 
@@ -27,6 +29,10 @@ and the static UI (`ui/` + `scripts/build_ui_data.py` + `tests/test_ui.py`).
 | Memory signatures, derived `index.jsonl`, recency decay, `memory --why` | `src/cairn/memory.py` (`extract_signature`, `retrieve`, `refresh_index`), `cli.py` | `tests/test_memory.py` (signature/decay/index/why cases), `tests/test_cli.py::test_memory_why_and_forget` |
 | Approval record (`approved_at`, `report_sha256`) | `src/cairn/memory.py` (`write_incident`, `format_incident_document`) | `tests/test_memory.py::test_write_incident_records_approval_hash_signature_and_index` |
 | `cairn forget <id>` | `src/cairn/memory.py::forget_incident`, `cli.py` | `tests/test_memory.py::test_forget_incident_deletes_note_and_refreshes_index`, CLI test |
+| Standalone transcript verification (`cairn verify`, `--save-report`, `--save-transcript`) | `src/cairn/verify.py` (`build_transcript`, `parse_transcript`, `verify_report`), `loop.py::AgentResult`, `cli.py::_cmd_verify` | `tests/test_cli.py::test_triage_saves_report_and_transcript_for_standalone_verify`, `test_verify.py::test_transcript_roundtrip_and_validation`, `test_loop.py::test_agent_result_exposes_successful_transcript_for_saved_verify` |
+| Structural git checks for causal claims | `src/cairn/verify.py::_structural_change_errors`, `codeintel.py` (`changed_paths`, `has_symbol`, `normalize_relpath`) | `tests/test_verify.py::test_verifier_structural_checks_are_optional_but_repo_grounded`, `tests/test_cli.py::test_verify_cli_structural_gate_and_bad_inputs`, `tests/test_codeintel.py` (12 tests) |
+| Embedded memory report, hash and index binding | `src/cairn/memory.py` (`report_json`, `_check_report_binding`, `_check_index_row`, `revalidate`) | `tests/test_memory.py::test_embedded_report_hash_and_causal_metadata_are_revalidated`, legacy-call compatibility test |
+| Home benchmark, motion and accessible FAQ | `ui/index.html`, `ui/app.js`, `ui/styles.css` | `tests/test_ui.py` (14 tests), headless Edge/CDP checks in section 3 |
 | Benchmark scorecard (tokens, cost, wall time, p50/p95, memory precision) | `evals/runner.py`, `cli.py::_cmd_bench` | `tests/test_runner.py`, `tests/test_evals.py`, eval gate output |
 | Reproducible checks (`verify.py`, CI matrix, offline tests) | `scripts/verify.py`, `.github/workflows/ci.yml`, `tests/test_offline.py` | Local verify run, offline socket-blocking tests |
 | Distribution docs (`llms.txt`, `SKILL.md`, example workflow) | root files, `examples/github-actions/incident-triage.yml` | Present and cross-linked from README; workflow is documentation and is not executed in CI |
@@ -35,8 +41,8 @@ and the static UI (`ui/` + `scripts/build_ui_data.py` + `tests/test_ui.py`).
 
 | Claim | Implementation | Verification |
 |---|---|---|
-| Git-native read-only code tools | `src/cairn/codeintel.py`, `tools.py` schemas | `tests/test_codeintel.py` (10 tests), `tests/test_tools.py` |
-| Grounding verifier | `src/cairn/verify.py`, retry integration in `loop.py` | `tests/test_verify.py` (10 tests), `tests/test_security.py` verifier cases, loop retry tests |
+| Git-native read-only code tools | `src/cairn/codeintel.py`, `tools.py` schemas | `tests/test_codeintel.py` (12 tests), `tests/test_tools.py` |
+| Grounding verifier | `src/cairn/verify.py`, retry integration in `loop.py` | `tests/test_verify.py` (12 tests), `tests/test_security.py` verifier cases, loop retry tests |
 | Approved incident memory | `src/cairn/memory.py`, `cli.py` | `tests/test_memory.py`, `tests/test_cli.py` |
 | Retrieval-ranked memory | `src/cairn/memory.py::retrieve` | `tests/test_memory.py` retrieval/threshold/ranking cases |
 | `cairn memory` and `cairn bench` verbs | `src/cairn/cli.py` | `tests/test_cli.py`, `tests/test_runner.py`, eval gate |
@@ -61,7 +67,14 @@ and the static UI (`ui/` + `scripts/build_ui_data.py` + `tests/test_ui.py`).
   memory, providers, verifier, output schema and CLI; 23 regression tests in
   `tests/test_security.py`.
 - Self-contained static UI in `ui/` with a deterministic generator
-  (`scripts/build_ui_data.py`) and ten UI tests in `tests/test_ui.py`.
+  (`scripts/build_ui_data.py`) and fourteen UI tests in `tests/test_ui.py`,
+  including the competitive benchmark, home-screen benchmark strip, accessible
+  FAQ structure, motion hooks and reduced-motion fallbacks.
+- Product-gap closure: standalone `cairn verify` with saved transcripts and
+  structural git checks, embedded report/hash/index binding in memory, and
+  platform-safe path handling in code intelligence, covered by new tests in
+  `tests/test_cli.py`, `tests/test_verify.py`, `tests/test_loop.py`,
+  `tests/test_memory.py` and `tests/test_codeintel.py`.
 - Supply-chain files: pinned CI actions, `.github/dependabot.yml`,
   `.github/workflows/codeql.yml`, `.github/workflows/pages.yml`.
 - `docs/AUDIT.md` (this file) and updated README/CHANGELOG/SECURITY/ARCHITECTURE/
@@ -83,13 +96,13 @@ code and are covered by `tests/test_security.py` (23 tests).
 | `run_cmd` | Policy validates argv length/arg length/type/NUL, uses the scrubbed environment and `cwd` confined to the sandbox root, still disabled unless `CAIRN_ALLOW_RUN_CMD=1` and argv allowlisted; not advertised when disabled | `guardrails.py::check_command`, `tools.py`, `test_command_policy_bounds_argv`, `test_run_cmd_uses_scrubbed_env_and_sandbox_cwd`, `test_policy_does_not_advertise_dangerous_tool_by_default` |
 | Paths and patterns | `Policy.resolve_path` rejects NUL before resolving and resolves symlinks/`..`; code tools reject absolute paths, `..`, drive/UNC escapes and NUL; explicit empty `path` is rejected rather than treated as absent; search patterns and SHAs are length/format checked | `guardrails.py`, `codeintel.py`, tests `test_resolve_path_rejects_nul`, `test_codeintel_rejects_bad_paths_and_patterns` |
 | Telemetry files | `FilesSource` only reads regular non-symlink files under the source root, enforces `MAX_FILE_BYTES` while reading, and treats missing/malformed files as empty | `telemetry.py`, `test_telemetry_bounds_and_symlink_containment` |
-| Memory files | Notes larger than `MAX_NOTE_BYTES` or symlinks are skipped; approver/resolution lengths bounded; `index.jsonl` is rebuilt atomically through a temp file in the directory; refuses to write through a symlinked index; creates notes exclusively | `memory.py`, `test_memory_skips_oversized_notes`, `test_memory_rejects_oversized_approver_and_resolution`, `test_memory_skips_symlink_notes_and_refuses_symlink_index` |
+| Memory files | Notes larger than `MAX_NOTE_BYTES` or symlinks are skipped; approver/resolution lengths bounded; `index.jsonl` is rebuilt atomically through a temp file in the directory; refuses to write through a symlinked index; creates notes exclusively; approved notes embed canonical `report_json` plus `report_sha256`, and revalidation recomputes the report hash, checks causal metadata against the embedded report and matches the index row | `memory.py`, `test_memory_skips_oversized_notes`, `test_memory_rejects_oversized_approver_and_resolution`, `test_memory_skips_symlink_notes_and_refuses_symlink_index`, `test_embedded_report_hash_and_causal_metadata_are_revalidated` |
 | Provider URL and redirects | `CAIRN_BASE_URL` must be non-empty http(s), no credentials/query/fragment/whitespace/control chars; remote hosts require HTTPS; plain HTTP only for loopback, or explicitly with `CAIRN_ALLOW_INSECURE_HTTP=1`; redirects are never followed (no Authorization forwarding); response size capped at 4 MiB | `providers.py::_validate_base_url`, `_NoRedirect`, `test_provider_url_policy`, `test_provider_refuses_redirects` |
 | Cassettes | Loading validates byte cap, JSON shape, response/message types, tool-call argument types, usage numeric types and turn limits; saving writes atomically with temp-file perms and refuses malformed data | `providers.py`, `test_cassette_validation_rejects_malformed_shapes` |
-| Verifier | Quotes must be at least 4 characters with verifiable alphanumeric content; `ref` (when present) must appear in that tool's output; commit prefixes only match at a hex-token boundary (not inside a longer SHA); symbols need token boundaries; every SHA cited in `root_cause` (including full 40-char SHAs) must agree with `causal_change`; schema caps quote at 4000 chars and bounds evidence/fields | `verify.py`, `output.py`, verifier tests in `test_security.py` and `test_verify.py` |
+| Verifier | Quotes must be at least 4 characters with verifiable alphanumeric content; `ref` (when present) must appear in that tool's output; commit prefixes only match at a hex-token boundary (not inside a longer SHA); symbols need token boundaries; every SHA cited in `root_cause` (including full 40-char SHAs) must agree with `causal_change`; schema caps quote at 4000 chars and bounds evidence/fields; with a repository, `verify_report` proves commit existence, changed path and token-boundary symbol; transcripts are version/type validated and size-bounded at the CLI | `verify.py`, `codeintel.py`, `output.py`, `cli.py`, verifier tests in `test_security.py`, `test_verify.py` and `test_cli.py` |
 | Prompt injection posture | Tool output and retrieved notes are explicitly marked untrusted data in the system prompt; output is truncated; report claims are grounding-checked; no remediation tool exists | `loop.py` prompt, verifier, architecture/security docs |
-| CLI inputs | Alerts capped at 8,000 chars; `remember` report file/stdin capped at `MAX_REPORT_BYTES` with bounded reads; failures exit non-zero with a plain error | `cli.py`, `test_cli_rejects_oversized_alert` |
-| Web/UI supply chain | Static UI has strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'`), no inline scripts/styles/handlers, no external requests/fonts, and DOM creation uses `textContent` only (no `innerHTML`, `eval`, `new Function`); CI actions pinned to commit SHAs; Dependabot + CodeQL configured | `ui/`, `tests/test_ui.py`, `.github/workflows/*.yml`, `.github/dependabot.yml` |
+| CLI inputs | Alerts capped at 8,000 chars; `remember` report file/stdin capped at `MAX_REPORT_BYTES` with bounded reads; `verify` report/transcript files or stdin are bounded and only one may be stdin; save outputs fail cleanly; failures exit non-zero with a plain error | `cli.py`, `test_cli_rejects_oversized_alert`, `test_verify_cli_structural_gate_and_bad_inputs` |
+| Web/UI supply chain | Static UI has strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'`), no inline scripts/styles/handlers, no external requests/fonts, and DOM creation uses `textContent` only (no `innerHTML`, `eval`, `new Function`); animations are CSS/vanilla JS with reduced-motion fallbacks; CI actions pinned to commit SHAs; Dependabot + CodeQL configured | `ui/`, `tests/test_ui.py`, `.github/workflows/*.yml`, `.github/dependabot.yml` |
 
 ### Security caveats
 
@@ -104,6 +117,11 @@ code and are covered by `tests/test_security.py` (23 tests).
   Ubuntu where they execute.
 - The static UI's CSP meta is defense-in-depth; GitHub Pages also serves HTTPS.
   There is no server-side component in `ui/`.
+- Legacy incident notes without the embedded `report_json`/index fields remain
+  readable and still get git commit/path/symbol checks, but only newer notes get
+  full report-hash and index-row binding. Transcript-only `cairn verify` proves
+  transcript grounding; structural git facts require `--repo` (or a repo-aware
+  `verify_report` call, as in the loop).
 
 ---
 
@@ -111,25 +129,37 @@ code and are covered by `tests/test_security.py` (23 tests).
 
 Files:
 
-- `ui/index.html` — static page; sections: hero replay terminal, why/flow,
-  verifier workbench, benchmark scorecard, memory ledger, security, FAQ,
-  adoption, footer.
+- `ui/index.html` — static page; sections in order: hero replay terminal
+  (with "Compare the field" CTA), home benchmark strip `#home-benchmark`, stats
+  strip, why/flow (with static `#flow-connectors` SVG inside `.flow-wrap`),
+  verifier workbench, benchmark scorecard, competitive landscape benchmark
+  `#landscape`, memory ledger, security, accessible FAQ button/region
+  accordion, adoption, footer; plus `#toast` status region.
 - `ui/styles.css` — monochrome dark editorial theme: original grayscale
   landscape backdrop with fixed legibility scrim, frosted-glass header and cards,
   serif display headings, clean sans body text and mono labels; semantic
-  green/red only for pass/fail state; responsive to 390 px, reduced-motion
-  handling, focus-visible styles.
+  green/red only for pass/fail state; responsive to 390 px; home benchmark
+  proof reel/pills, FAQ CSS grid fold, flow connector strokes, reveal/chip-pop,
+  shimmer, count-up/toast transitions, focus-visible styles and complete
+  `prefers-reduced-motion: reduce` overrides.
 - `ui/assets/background.webp` — original procedural grayscale landscape backdrop
   (2400x1350, generated locally; no third-party imagery).
 - `ui/app.js` — renders all generated content from `window.CAIRN_DATA` using
-  `textContent`; wires preset buttons, live form edits, reset and verdict.
-- `ui/verifier.js` — UMD browser/Node mirror of `src/cairn/verify.py`.
+  `textContent`; wires preset buttons, live form edits, reset and verdict, the
+  home benchmark and landscape matrix, accessible FAQ state (`aria-expanded`,
+  `aria-hidden`, `inert`), scroll reveals/shimmer/proof reels, count-up stats,
+  SVG flow connectors with `ResizeObserver`/font/load redraws, and toast
+  announcements.
+- `ui/verifier.js` — UMD browser/Node mirror of `src/cairn/verify.py` (transcript
+  grounding; repo structural checks remain Python-side).
 - `ui/data.js` — generated artifact; do not edit by hand.
 - `ui/favicon.svg` — inline local icon.
 - `scripts/build_ui_data.py` — builds the demo repo, replays
   `evals/cassettes/disk_full.json`, runs `verify_report` on grounded and tampered
-  reports, writes/revalidates an approved memory note in a temp directory, runs
-  the benchmark scorecard, and emits deterministic JSON.
+  reports, writes/revalidates an approved memory note in a temp directory
+  (with name and directory for index binding), runs the benchmark scorecard,
+  reads successful `AgentResult.tool_outputs`, derives the competitive
+  benchmark proof counts from those same runs, and emits deterministic JSON.
 - `scripts/build_ui_background.py` — optional dev generator for the original
   backdrop image (Pillow + numpy; not a runtime dependency).
 
@@ -154,8 +184,59 @@ Determinism: `ui/data.js` contains no wall-clock timestamps or temp paths; the
 memory approval timestamp is fixed at `2026-12-24T00:00:00+00:00`, and the demo
 repo path in the stale-note message is sanitized to `<demo-repo>`. Tests assert
 freshness, invariants, no temp paths, HTML/CSP rules, no inline handlers/styles,
-no HTML-injection sinks, existing DOM ids, Node syntax checks, and Python/JS
-verifier parity on all five presets.
+no HTML-injection sinks, existing DOM ids, Node syntax checks, landscape
+benchmark sourcing/honesty/proof parity, home benchmark order/hooks/data parity,
+FAQ button/region accessibility structure, motion/reduced-motion CSS invariants,
+and Python/JS verifier parity on all five presets.
+
+### Competitive benchmark
+
+The `#landscape` section compares Cairn with six systems reviewed from their
+public product pages and documentation on 2026-12-24:
+
+- incident.io Investigations — https://incident.io/ai
+- Resolve.ai — https://www.resolve.ai/
+- Traversal — https://www.traversal.com/
+- Rootly Atlas — https://rootly.com/ai
+- NeuBird — https://www.neubird.ai/
+- HolmesGPT — https://github.com/HolmesGPT/holmesgpt
+
+What these systems solve publicly: hosted telemetry correlation, alert triage,
+evidence-backed RCA narratives, approval-gated remediation and incident memory
+inside their platforms; the open-source agent queries live stacks read-only with
+broad integrations. What none of them expose publicly as a user-runnable check:
+a per-claim verbatim quote verifier over a captured transcript, causal claims
+bound to real git commit/path/symbol objects, approval/report-SHA/git-revision
+memory revalidated locally against the repository, and deterministic offline
+replay with stale-cassette detection.
+
+The section labels these as **public capability claims, not hands-on tests**;
+"not claimed" means not stated in the material reviewed, not proof of absence.
+The matrix deliberately includes a row where Cairn is `no` (live integrations,
+alerting and autonomous remediation), and the measured proof strip is computed
+from the same generated verifier presets, replay scorecard and memory ledger —
+never hand-written. Regenerate `ui/data.js` after editing peers, matrix rows or
+the disclosure in `scripts/build_ui_data.py`.
+
+### Home benchmark and motion
+
+`#home-benchmark` sits after the hero and before the stats strip. Its four proof
+cards (`1/1` grounded accepted, `4/4` tampered rejected, `3/3` replay cases,
+`1/1` memory revalidated) use the same `proofCardSpecs` data as `#landscape`, its
+proof reel lists the five measured facts (duplicated group `aria-hidden="true"`),
+and its six peer pills, gap line (rows with `cairn === "no"`), disclosure and
+reviewed date are rendered from `data.landscape`. The hero CTA "Compare the
+field" links here, and a "Full matrix" link continues to `#landscape`.
+
+Motion stays monochrome and self-contained: section reveals and chip/pill pops
+via `IntersectionObserver`, a pause-on-hover/focus proof reel, a slow staggered
+shimmer on the home proof cards, count-ups for `.stat strong` and proof totals,
+a sliding verifier toast, SVG flow connectors with `pathLength=1` redrawn on
+layout changes, and an accessible FAQ button/region accordion with a CSS grid
+fold. `prefers-reduced-motion: reduce` staticizes every effect, hides the
+duplicate reel group, keeps all reveals and connectors fully visible, and hides
+the shimmer; `app.js` also skips observers/count-ups when reduced motion is
+requested.
 
 Browser checks performed during this audit (headless Edge/Chromium):
 
@@ -166,36 +247,56 @@ Browser checks performed during this audit (headless Edge/Chromium):
   the quote passes; entering `not-a-sha` produces three errors; reset restores the
   active preset.
 - Layout checked at 390 px and 1440 px with no horizontal page overflow.
+- Home benchmark: 4 proof cards, 2 reel groups / 5 facts with the duplicate
+  `aria-hidden="true"`, 6 peer pills, gap text and reviewed date present; reveal,
+  pills, shimmer and reel animation states settle correctly; the reel runs in
+  view and pauses on focus. Stats count up to `3/3`, `4/4`, `6`, `MIT`.
+- Flow: 5 paths all `pathLength=1`; desktop paths route through the row gap
+  (serpentine wrap) and mobile paths draw vertically in one column; stroke dash
+  settles at `0`.
+- FAQ: only item 1 starts open with correct `aria-expanded`/`aria-hidden`/`inert`;
+  opening item 2 closes item 1; closing item 2 leaves all closed.
+- Toast: verifier submit shows the PASS announcement and hides after ~3 s.
+- Reduced motion: reel animation `none`, duplicate group `display: none`,
+  reveals/pills fully opaque with no transform, shimmer `none`/hidden, connector
+  dash `0` with no transition, FAQ/toast transitions `0s`, and final stat/proof
+  values unchanged.
 
 Deployment: `.github/workflows/pages.yml` checks data freshness and deploys `ui/`
 to GitHub Pages on pushes to `main` (or manual dispatch). Enable **Settings →
-Pages → Build and deployment → GitHub Actions** once on the repository. The
-workflow does not run from an unmerged branch. PR #1 was merged on 2026-12-23
-(`882e225`, containing the rename/code-intelligence commit `f263236`); the
-follow-up commits in this audit (`032d05b`, `b525d80`) are carried by PR #2 and
-left open and unmerged for maintainer review.
+Pages → Build and deployment → GitHub Actions** once on the repository; the
+workflow fails at `configure-pages` until this is done, and it does not run
+from an unmerged branch. PR #10 was merged on 2026-12-24 (`b89ded4`). PR #13
+(`feat/competitive-benchmark`) carries the sourced benchmark, product-gap fixes
+and home benchmark/motion changes; PR #14 (`fix/codeql-action-v4`) bumps both
+CodeQL action steps to v4.39.7 and supersedes Dependabot PRs #12 and #4. All
+remaining PRs are left open for maintainer review; none are merged by this pass.
+PR #1 was merged on 2026-12-23 (`882e225`, containing the
+rename/code-intelligence commit `f263236`).
 
 ---
 
 ## 4. Verification log
 
-Run from the repository root on 2026-12-24:
+Run from the repository root on 2026-12-25:
 
 ```text
 python scripts/build_ui_data.py --check   # ui/data.js is up to date
 ruff check .                              # All checks passed!
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q
 python evals/runner.py                    # PASSED 3/3 (100%), memory=3/3
-python scripts/verify.py                  # 4/4 checks passed
+python scripts/verify.py                  # verify: 4/4 checks passed
 ```
 
-Test count: **173 tests** collected — **171 passed, 2 skipped** on the Windows
+Test count: **185 tests** collected — **183 passed, 2 skipped** on the Windows
 checkout (Python 3.12). The two skips are the symlink tests in
 `tests/test_security.py` that require symlink privilege; Linux CI (Python 3.11 and
-3.12) runs them. `tests/test_ui.py` ran all 10 tests (Node v24 available for the
-JavaScript parity and syntax checks), and `evals/test_evals.py` ran all 4. The
-JavaScript-language browser checks were performed separately with headless
-Edge/Chromium, as described in section 3.
+3.12) runs them. `tests/test_ui.py` ran all 14 tests (Node v24 available for the
+JavaScript parity and syntax checks), `tests/test_security.py` 23 (21 passed, 2
+skipped), `tests/test_memory.py` 20, `tests/test_cli.py` 6,
+`tests/test_verify.py` 12, `tests/test_loop.py` 14 and `tests/test_codeintel.py`
+12. `evals/test_evals.py` ran all 4. The browser checks in section 3 were
+performed separately with headless Edge/Chromium.
 
 Benchmark scorecard (deterministic scripted cassettes):
 
@@ -217,11 +318,27 @@ Benchmark scorecard (deterministic scripted cassettes):
    of suggested remediation and any new tools that add write or network actions.
 3. **GitHub-side configuration.** CodeQL, Pages and Dependabot take effect once
    the workflows are on the default branch (or opened as PRs). Pages requires
-   enabling GitHub Actions as the source. Branch protection or required checks
-   for `codeql` and `ci` are repository settings, not files in this change.
+   enabling GitHub Actions as the source; until then the `pages` workflow fails
+   at `configure-pages` with `Get Pages site failed ... Not Found`. Branch
+   protection or required checks for `codeql` and `ci` are repository settings,
+   not files in this change.
 4. **UI/Python verifier parity is test-enforced, not shared code.** The Python
-   verifier is authoritative; the JS mirror is demo-only. The parity test fails
+   verifier is authoritative; the JS mirror is demo-only over transcript
+   grounding. Structural repository checks (`--repo` / `verify_report(..., repo=)`)
+   are implemented only in Python and require the repository on disk; the
+   browser mirror cannot and does not claim to prove them. The parity test fails
    if preset error text or ordering diverges.
-5. **PR #2 remains open and unmerged** for maintainer review. PR #1 had already
-   been merged on 2026-12-23 (`882e225`, head `f263236`) before this pass; the
-   two later commits were pushed to `feat/cairn-v0.2` and are proposed in PR #2.
+5. **Dependabot splits the CodeQL action pair.** Open PRs #12 (`init` to v4.39.7)
+   and #4 (`analyze` to v4.39.7) both fail `codeql / analyze (python)` because
+   all `github/codeql-action` steps in a workflow must run the same version.
+   Group `github/codeql-action` in `.github/dependabot.yml` (now grouped) and
+   land PR #14, which bumps both steps together to v4.39.7 and exists because
+   the paired bump cannot merge automatically; PRs #12 and #4 are superseded.
+   Never merge the halves separately.
+6. **Legacy memory notes and transcript-only verification are weaker paths.**
+   Notes written before the report embedding/index binding still receive git
+   commit/path/symbol validation and, when a recorded SHA-256 exists, hash-format
+   checks, but full report-binding and index-row checks apply to notes created
+   with the embedded `report_json`. Likewise `cairn verify` without `--repo`
+   proves transcript grounding only; run with `--repo` in CI for structural git
+   guarantees.

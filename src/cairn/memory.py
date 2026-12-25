@@ -23,10 +23,18 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from cairn.codeintel import GitError, commit_exists, read_at_commit
+from cairn.codeintel import (
+    GitError,
+    changed_paths,
+    commit_exists,
+    has_symbol,
+    normalize_relpath,
+    read_at_commit,
+    show_change,
+)
 from cairn.output import IncidentReport
 
-MAX_NOTE_BYTES = 512 * 1024
+MAX_NOTE_BYTES = 1024 * 1024
 MAX_APPROVER_CHARS = 200
 MAX_RESOLUTION_CHARS = 2000
 
@@ -268,12 +276,15 @@ def _one_line(value: str | None) -> str:
     return cleaned if cleaned else "-"
 
 
-def report_sha256(report: IncidentReport) -> str:
-    """Stable hash of the exact approved report (canonical JSON)."""
-    canonical = json.dumps(
+def _canonical_report_json(report: IncidentReport) -> str:
+    return json.dumps(
         report.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True
     )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def report_sha256(report: IncidentReport) -> str:
+    """Stable hash of the exact approved report (canonical JSON)."""
+    return hashlib.sha256(_canonical_report_json(report).encode("utf-8")).hexdigest()
 
 
 def _service_from_path(path: str | None) -> str | None:
@@ -329,6 +340,8 @@ def format_incident_document(
 ) -> str:
     change = report.causal_change
     signature = " ".join(extract_signature(report)) or "-"
+    canonical = _canonical_report_json(report)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     meta = [
         "---",
         f"id: {incident_id}",
@@ -336,7 +349,8 @@ def format_incident_document(
         f"severity: {report.severity}",
         f"approved_by: {_one_line(approved_by)}",
         f"approved_at: {approved_at or f'{today.isoformat()}T00:00:00+00:00'}",
-        f"report_sha256: {report_sha256(report)}",
+        f"report_sha256: {digest}",
+        f"report_json: {canonical}",
         f"signature: {signature}",
         f"causal_commit: {_one_line(change.commit if change else None)}",
         f"causal_path: {_one_line(change.path if change else None)}",
@@ -435,6 +449,11 @@ def write_incident(
         resolution=resolution,
         approved_at=approved_at,
     )
+    encoded_size = len(text.encode("utf-8"))
+    if encoded_size > MAX_NOTE_BYTES:
+        raise MemoryError(
+            f"incident note would be {encoded_size} bytes; limit is {MAX_NOTE_BYTES}"
+        )
     path = incidents_dir / f"{incident_id}.md"
     try:
         with path.open("x", encoding="utf-8", newline="\n") as handle:
@@ -498,20 +517,110 @@ def forget_incident(incidents_dir: Path, incident_ref: str) -> Path:
     return path
 
 
-def revalidate(meta: dict[str, str], repo_root: Path) -> tuple[bool, str]:
-    """Check a stored causal change still exists in the repository."""
-    commit = meta.get("causal_commit", "").strip()
-    if not commit or commit == "-":
-        return True, "no causal change recorded"
-    path = meta.get("causal_path", "").strip()
-    symbol = meta.get("causal_symbol", "").strip()
+def _meta_change_value(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return None if not text or text == "-" else text
+
+
+def _check_report_binding(meta: dict[str, str]) -> tuple[bool, str]:
+    """Recompute the approved report hash from the report embedded in the note."""
+    raw = (meta.get("report_json") or "").strip()
+    recorded = (meta.get("report_sha256") or "").strip()
+    if not raw:
+        if recorded and not re.fullmatch(r"[0-9a-fA-F]{64}", recorded):
+            return False, "report_sha256 is not a SHA-256 hex digest"
+        return True, ""
     try:
-        if not commit_exists(repo_root, commit):
-            return False, f"causal commit {commit} not found in {repo_root}"
-        if path and path != "-":
-            content = read_at_commit(repo_root, commit, path)
-            if symbol and symbol != "-" and symbol not in content:
-                return False, f"symbol {symbol} not found in {path} at {commit[:7]}"
+        report = IncidentReport.model_validate_json(raw)
+    except ValueError:
+        return False, "embedded approved report is not a valid IncidentReport"
+    canonical = _canonical_report_json(report)
+    if canonical != raw:
+        return False, "embedded approved report is not in canonical form"
+    actual = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    if not recorded or actual != recorded.lower():
+        return False, "report_sha256 does not match the embedded approved report"
+    change = report.causal_change
+    expected = {
+        "causal_commit": _meta_change_value(change.commit if change else None),
+        "causal_path": _meta_change_value(change.path if change else None),
+        "causal_symbol": _meta_change_value(change.symbol if change else None),
+    }
+    for key, want in expected.items():
+        if _meta_change_value(meta.get(key)) != want:
+            return False, f"{key} does not match the embedded approved report"
+    return True, ""
+
+
+def _check_index_row(
+    incidents_dir: Path, name: str | None, recorded: str
+) -> tuple[bool, str]:
+    if not name:
+        return False, "incident filename is needed to verify index.jsonl"
+    path = incidents_dir / "index.jsonl"
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise OSError("missing")
+        if path.stat().st_size > MAX_NOTE_BYTES:
+            raise OSError("too large")
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False, f"derived index.jsonl is missing or unreadable for {name}"
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            return False, "derived index.jsonl contains malformed JSON"
+        if isinstance(row, dict) and row.get("name") == name:
+            if str(row.get("report_sha256", "")).lower() == recorded.lower():
+                return True, ""
+            return False, f"index.jsonl row for {name} does not match report_sha256"
+    return False, f"index.jsonl has no row for {name}"
+
+
+def revalidate(
+    meta: dict[str, str],
+    repo_root: Path,
+    *,
+    name: str | None = None,
+    incidents_dir: Path | None = None,
+) -> tuple[bool, str]:
+    """Check a stored record: git change, embedded report hash and derived index."""
+    commit = meta.get("causal_commit", "").strip()
+    has_change = bool(commit and commit != "-")
+    if has_change:
+        path = meta.get("causal_path", "").strip()
+        symbol = meta.get("causal_symbol", "").strip()
+        try:
+            if not commit_exists(repo_root, commit):
+                return False, f"causal commit {commit} not found in {repo_root}"
+            if path and path != "-":
+                content = read_at_commit(repo_root, commit, path)
+                rel = normalize_relpath(path)
+                if rel not in changed_paths(repo_root, commit):
+                    return False, (
+                        f"causal commit {commit[:7]} did not change {rel} in {repo_root}"
+                    )
+                if symbol and symbol != "-" and not has_symbol(symbol, content):
+                    return False, f"symbol {symbol} not found in {path} at {commit[:7]}"
+            elif symbol and symbol != "-" and not has_symbol(
+                symbol, show_change(repo_root, commit)
+            ):
+                return False, f"symbol {symbol} not found in commit {commit[:7]} diff"
+        except GitError as exc:
+            return False, f"could not revalidate {commit[:7]}: {exc}"
+
+    ok, note = _check_report_binding(meta)
+    if not ok:
+        return False, note
+    if incidents_dir is not None and meta.get("report_sha256"):
+        ok, note = _check_index_row(
+            incidents_dir, name, meta.get("report_sha256", "").strip()
+        )
+        if not ok:
+            return False, note
+    if has_change:
         return True, f"causal change {commit[:7]} verified"
-    except GitError as exc:
-        return False, f"could not revalidate {commit[:7]}: {exc}"
+    return True, "no causal change recorded"
