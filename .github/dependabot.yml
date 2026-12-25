@@ -17,3 +17,9 @@ updates:
     labels:
       - "dependencies"
       - "github-actions"
+    groups:
+      # init and analyze must stay on the same version or CodeQL fails with
+      # "All steps in a workflow that use github/codeql-action must use the same version".
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
