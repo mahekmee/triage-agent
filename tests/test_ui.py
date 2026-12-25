@@ -191,7 +191,15 @@ def test_ui_html_is_self_contained_and_locked_down() -> None:
 
 
 def test_ui_contains_no_third_party_references() -> None:
-    for name in ("index.html", "styles.css", "app.js", "verifier.js", "data.js"):
+    for name in (
+        "index.html",
+        "privacy.html",
+        "styles.css",
+        "app.js",
+        "verifier.js",
+        "privacy.js",
+        "data.js",
+    ):
         text = (UI / name).read_text(encoding="utf-8").lower()
         for needle in ("usejog", "forerunner", "reference audit"):
             assert needle not in text, f"{name} references {needle}"
@@ -229,12 +237,141 @@ def test_app_script_uses_existing_ids() -> None:
         "faq-list",
         "flow-connectors",
         "toast",
+        "stack-marquee",
+        "stack-marquee-toggle",
+        "stack-marquee-row-a",
+        "stack-marquee-row-b",
+        "bench-rows",
+        "bench-summary",
+        "bench-cap-key",
+        "bench-footnote",
+        "showcase-code",
+        "showcase-file",
+        "showcase-status",
     ):
         assert section in ids
 
 
+def test_ui_privacy_page_is_self_contained_and_locked_down() -> None:
+    html = (UI / "privacy.html").read_text(encoding="utf-8")
+    assert (UI / "privacy.js").is_file()
+    csp = re.search(
+        r'<meta http-equiv="Content-Security-Policy" content="([^"]+)"', html
+    )
+    assert csp
+    policy = csp.group(1)
+    for directive in (
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self'",
+        "font-src 'self'",
+        "connect-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+    ):
+        assert directive in policy
+
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html, re.I)
+    assert not re.search(r"\son[a-z]+\s*=", html, re.I)
+    assert not re.search(r"\sstyle\s*=", html, re.I)
+    assert "javascript:" not in html.lower()
+    assert "http://" not in html
+
+    for src in re.findall(r'\ssrc="([^"]+)"', html):
+        assert not re.match(r"https?://", src)
+        assert (UI / src).is_file(), f"missing UI asset: {src}"
+    for link in re.findall(r'<link[^>]+href="([^"]+)"', html):
+        assert not re.match(r"https?://", link)
+        assert (UI / link).is_file(), f"missing linked asset: {link}"
+
+    assert re.findall(r'<script[^>]+src="([^"]+)"', html) == ["privacy.js"]
+    assert 'href="index.html"' in html
+    js = (UI / "privacy.js").read_text(encoding="utf-8")
+    assert not re.search(r"https?://", js)
+    assert "@import" not in js
+
+    for name in ("app.js", "verifier.js", "privacy.js"):
+        source = (UI / name).read_text(encoding="utf-8")
+        for api in (
+            "fetch(",
+            "XMLHttpRequest",
+            "WebSocket",
+            "sendBeacon",
+            "localStorage",
+            "sessionStorage",
+            "document.cookie",
+        ):
+            assert api not in source, f"{name} uses {api}"
+
+
+def test_ui_privacy_page_covers_privacy_and_security() -> None:
+    html = (UI / "privacy.html").read_text(encoding="utf-8")
+    for anchor in (
+        "privacy-summary",
+        "privacy-site",
+        "privacy-data",
+        "security-model",
+        "non-goals",
+        "report-vulnerability",
+    ):
+        assert f'id="{anchor}"' in html
+    for needle in (
+        "No cookies, no",
+        "no analytics",
+        "connect-src 'none'",
+        "CAIRN_PROVIDER",
+        "CAIRN_BASE_URL",
+        "CAIRN_ALLOWED_TOOLS",
+        "CAIRN_ALLOW_RUN_CMD",
+        "Prompt-injection posture",
+        "Not prompt-injection-proof",
+        "security/advisories/new",
+        "SECURITY.md",
+        "src/cairn/verify.py",
+    ):
+        assert needle in html
+
+    index = (UI / "index.html").read_text(encoding="utf-8")
+    assert index.count('href="privacy.html"') >= 3
+    assert 'href="#home-benchmark"' in index
+
+
+def test_ui_index_new_sections_and_presentation_hooks() -> None:
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    app = (UI / "app.js").read_text(encoding="utf-8")
+    styles = (UI / "styles.css").read_text(encoding="utf-8")
+
+    assert html.index('class="stats-strip"') < html.index('id="stack"') < html.index('id="why"')
+    assert (
+        html.index('id="landscape"')
+        < html.index('id="bench-rows"')
+        < html.index('id="landscape-proof"')
+    )
+    assert html.index('id="faq"') < html.index('id="showcase"') < html.index('id="adopt"')
+    for needle in ("showcase-tab", "showcase-panel", "closing-contours", "bench-rows"):
+        assert needle in html
+
+    assert "setupStackMarquee" in app and "setupBenchChart" in app and "setupShowcase" in app
+    assert "STACK_ROWS" in app and "landscape.matrix" in app
+    assert "@keyframes stack-marquee-scroll" in styles
+    assert "@keyframes code-line-in" in styles
+    assert "@keyframes contours-drift" in styles
+    assert ".bench-bar" in styles and ".stack-mark" in styles
+
+    reduce = styles[styles.index("@media (prefers-reduced-motion: reduce)") :]
+    for needle in (
+        ".stack-marquee-dup",
+        ".stack-marquee-track",
+        ".showcase-bg",
+        ".code-caret",
+        ".bench-row .seg",
+    ):
+        assert needle in reduce, f"reduced-motion block missing {needle}"
+
+
 def test_ui_scripts_avoid_html_injection_sinks() -> None:
-    for name in ("app.js", "verifier.js"):
+    for name in ("app.js", "verifier.js", "privacy.js"):
         source = (UI / name).read_text(encoding="utf-8")
         for sink in (
             "innerHTML",
@@ -285,7 +422,7 @@ console.log(JSON.stringify(ids));
 
 def test_ui_scripts_parse_with_node() -> None:
     node = _node()
-    for name in ("data.js", "verifier.js", "app.js"):
+    for name in ("data.js", "verifier.js", "app.js", "privacy.js"):
         result = subprocess.run(
             [node, "--check", str(UI / name)],
             cwd=ROOT,

@@ -32,7 +32,7 @@ binding, and the home-screen benchmark strip with accessible motion.
 | Standalone transcript verification (`cairn verify`, `--save-report`, `--save-transcript`) | `src/cairn/verify.py` (`build_transcript`, `parse_transcript`, `verify_report`), `loop.py::AgentResult`, `cli.py::_cmd_verify` | `tests/test_cli.py::test_triage_saves_report_and_transcript_for_standalone_verify`, `test_verify.py::test_transcript_roundtrip_and_validation`, `test_loop.py::test_agent_result_exposes_successful_transcript_for_saved_verify` |
 | Structural git checks for causal claims | `src/cairn/verify.py::_structural_change_errors`, `codeintel.py` (`changed_paths`, `has_symbol`, `normalize_relpath`) | `tests/test_verify.py::test_verifier_structural_checks_are_optional_but_repo_grounded`, `tests/test_cli.py::test_verify_cli_structural_gate_and_bad_inputs`, `tests/test_codeintel.py` (12 tests) |
 | Embedded memory report, hash and index binding | `src/cairn/memory.py` (`report_json`, `_check_report_binding`, `_check_index_row`, `revalidate`) | `tests/test_memory.py::test_embedded_report_hash_and_causal_metadata_are_revalidated`, legacy-call compatibility test |
-| Home benchmark, motion and accessible FAQ | `ui/index.html`, `ui/app.js`, `ui/styles.css` | `tests/test_ui.py` (14 tests), headless Edge/CDP checks in section 3 |
+| Home benchmark, stack marquee, comparison chart, showcase/closing, privacy page, motion and accessible FAQ | `ui/index.html`, `ui/privacy.html`, `ui/app.js`, `ui/privacy.js`, `ui/styles.css` | `tests/test_ui.py` (17 tests), headless Edge/CDP checks in section 3 |
 | Benchmark scorecard (tokens, cost, wall time, p50/p95, memory precision) | `evals/runner.py`, `cli.py::_cmd_bench` | `tests/test_runner.py`, `tests/test_evals.py`, eval gate output |
 | Reproducible checks (`verify.py`, CI matrix, offline tests) | `scripts/verify.py`, `.github/workflows/ci.yml`, `tests/test_offline.py` | Local verify run, offline socket-blocking tests |
 | Distribution docs (`llms.txt`, `SKILL.md`, example workflow) | root files, `examples/github-actions/incident-triage.yml` | Present and cross-linked from README; workflow is documentation and is not executed in CI |
@@ -67,9 +67,11 @@ binding, and the home-screen benchmark strip with accessible motion.
   memory, providers, verifier, output schema and CLI; 23 regression tests in
   `tests/test_security.py`.
 - Self-contained static UI in `ui/` with a deterministic generator
-  (`scripts/build_ui_data.py`) and fourteen UI tests in `tests/test_ui.py`,
-  including the competitive benchmark, home-screen benchmark strip, accessible
-  FAQ structure, motion hooks and reduced-motion fallbacks.
+  (`scripts/build_ui_data.py`) and seventeen UI tests in `tests/test_ui.py`,
+  including the competitive benchmark, comparison bar chart, home-screen
+  benchmark strip, stack marquee, showcase/closing sections, standalone privacy
+  and security page, accessible FAQ structure, motion hooks and
+  reduced-motion fallbacks.
 - Product-gap closure: standalone `cairn verify` with saved transcripts and
   structural git checks, embedded report/hash/index binding in memory, and
   platform-safe path handling in code intelligence, covered by new tests in
@@ -131,25 +133,36 @@ Files:
 
 - `ui/index.html` — static page; sections in order: hero replay terminal
   (with "Compare the field" CTA), home benchmark strip `#home-benchmark`, stats
-  strip, why/flow (with static `#flow-connectors` SVG inside `.flow-wrap`),
-  verifier workbench, benchmark scorecard, competitive landscape benchmark
-  `#landscape`, memory ledger, security, accessible FAQ button/region
-  accordion, adoption, footer; plus `#toast` status region.
+  strip, stack marquee `#stack` ("No customer logos yet", pause control),
+  why/flow (with static `#flow-connectors` SVG inside `.flow-wrap`), verifier
+  workbench, benchmark scorecard, competitive landscape benchmark `#landscape`
+  (statement, comparison bar chart `#bench-rows`, proof counts, matrix, peer
+  cards), memory ledger, security (with `privacy.html` link), accessible FAQ
+  button/region accordion, showcase card `#showcase` (verify/replay/memory
+  tabs), full-bleed closing CTA `#adopt` with CSS topographic contours, footer;
+  plus `#toast` status region.
+- `ui/privacy.html` — standalone privacy & security page linked from the
+  primary nav, `#security` section, closing CTA and footer; sections cover the
+  static site, data locations, security model, limits/non-goals and private
+  vulnerability disclosure, with the same strict CSP as the index.
+- `ui/privacy.js` — reveal-only script for the privacy page (no network, no
+  storage, no HTML injection).
 - `ui/styles.css` — monochrome dark editorial theme: original grayscale
   landscape backdrop with fixed legibility scrim, frosted-glass header and cards,
   serif display headings, clean sans body text and mono labels; semantic
   green/red only for pass/fail state; responsive to 390 px; home benchmark
-  proof reel/pills, FAQ CSS grid fold, flow connector strokes, reveal/chip-pop,
-  shimmer, count-up/toast transitions, focus-visible styles and complete
-  `prefers-reduced-motion: reduce` overrides.
+  proof reel/pills, stack marquee, benchmark bar chart, showcase code panel,
+  closing contours, FAQ CSS grid fold, flow connector strokes, reveal/chip-pop,
+  shimmer, count-up/toast transitions, focus-visible styles, legal-page styles
+  and complete `prefers-reduced-motion: reduce` overrides.
 - `ui/assets/background.webp` — original procedural grayscale landscape backdrop
   (2400x1350, generated locally; no third-party imagery).
 - `ui/app.js` — renders all generated content from `window.CAIRN_DATA` using
   `textContent`; wires preset buttons, live form edits, reset and verdict, the
-  home benchmark and landscape matrix, accessible FAQ state (`aria-expanded`,
-  `aria-hidden`, `inert`), scroll reveals/shimmer/proof reels, count-up stats,
-  SVG flow connectors with `ResizeObserver`/font/load redraws, and toast
-  announcements.
+  home benchmark, landscape matrix and comparison chart, stack marquee, showcase
+  tabs, accessible FAQ state (`aria-expanded`, `aria-hidden`, `inert`), scroll
+  reveals/shimmer/proof reels, count-up stats, SVG flow connectors with
+  `ResizeObserver`/font/load redraws, and toast announcements.
 - `ui/verifier.js` — UMD browser/Node mirror of `src/cairn/verify.py` (transcript
   grounding; repo structural checks remain Python-side).
 - `ui/data.js` — generated artifact; do not edit by hand.
@@ -186,6 +199,8 @@ repo path in the stale-note message is sanitized to `<demo-repo>`. Tests assert
 freshness, invariants, no temp paths, HTML/CSP rules, no inline handlers/styles,
 no HTML-injection sinks, existing DOM ids, Node syntax checks, landscape
 benchmark sourcing/honesty/proof parity, home benchmark order/hooks/data parity,
+new section order/motion hooks, stack marquee, chart, showcase and closing
+reduced-motion CSS invariants, privacy-page lockdown/content/self-containment,
 FAQ button/region accessibility structure, motion/reduced-motion CSS invariants,
 and Python/JS verifier parity on all five presets.
 
@@ -218,7 +233,15 @@ from the same generated verifier presets, replay scorecard and memory ledger —
 never hand-written. Regenerate `ui/data.js` after editing peers, matrix rows or
 the disclosure in `scripts/build_ui_data.py`.
 
-### Home benchmark and motion
+Inside the same section, `#bench-rows` adds a monochrome segmented bar chart
+derived at runtime from `data.landscape.matrix` (no peer claim or number is
+hand-copied into markup): one Cairn row, one row per hosted peer grouped as
+"Hosted AI SRE · category read", and HolmesGPT. Each of the six segments matches
+one capability in matrix order, readouts count `full` / `partial` / `not
+claimed` from the matrix, and a capability key plus footnote keep the
+category-level hosted read explicit.
+
+### Home benchmark, new sections and motion
 
 `#home-benchmark` sits after the hero and before the stats strip. Its four proof
 cards (`1/1` grounded accepted, `4/4` tampered rejected, `3/3` replay cases,
@@ -228,15 +251,39 @@ and its six peer pills, gap line (rows with `cairn === "no"`), disclosure and
 reviewed date are rendered from `data.landscape`. The hero CTA "Compare the
 field" links here, and a "Full matrix" link continues to `#landscape`.
 
+Beneath the stats strip, `#stack` (`setupStackMarquee`) builds two
+opposite-scrolling rows from local `STACK_ROWS` — stack pieces, file formats and
+model paths actually present in this repository — duplicated once with
+`aria-hidden="true"` for a seamless loop. It carries the honest note "No customer
+logos yet" and a pause/resume button (`aria-pressed`), and its CSS animation
+runs only while the strip is in view.
+
+After the FAQ, `#showcase` (`setupShowcase`) is a background-image feature card
+with `verify`, `replay` and `memory` tabs. Code-panel lines are generated at
+runtime from `data.showcase`, `data.verifier.tool_outputs` and
+`data.memory.approved`; tabs switch `aria-pressed`, file label, status chip and
+lines. `#adopt` is the full-bleed closing CTA: pure CSS repeating-radial-gradient
+topographic contours, the serif "That's the whole harness. No frills. Just
+proof." statement, and GitHub plus privacy buttons.
+
+`ui/privacy.html` + `ui/privacy.js` is the standalone privacy and security page,
+linked from the nav, `#security` section, closing CTA and footer. It covers this
+static site, where data lives in Cairn, the threat model, limits/non-goals and
+private vulnerability disclosure under the same CSP and content rules as the
+index.
+
 Motion stays monochrome and self-contained: section reveals and chip/pill pops
-via `IntersectionObserver`, a pause-on-hover/focus proof reel, a slow staggered
-shimmer on the home proof cards, count-ups for `.stat strong` and proof totals,
-a sliding verifier toast, SVG flow connectors with `pathLength=1` redrawn on
-layout changes, and an accessible FAQ button/region accordion with a CSS grid
-fold. `prefers-reduced-motion: reduce` staticizes every effect, hides the
-duplicate reel group, keeps all reveals and connectors fully visible, and hides
-the shimmer; `app.js` also skips observers/count-ups when reduced motion is
-requested.
+via `IntersectionObserver`, a pause-on-hover/focus proof reel, the
+opposite-scrolling stack marquee, sequential benchmark bar growth, showcase
+code-line reveals with a blinking caret, slow closing-contour drift, a slow
+staggered shimmer on the home proof cards, count-ups for `.stat strong` and
+proof totals, a sliding verifier toast, SVG flow connectors with `pathLength=1`
+redrawn on layout changes, and an accessible FAQ button/region accordion with a
+CSS grid fold. `prefers-reduced-motion: reduce` staticizes every effect, hides
+the duplicate reel/marquee groups and caret, wraps the marquee, keeps all
+reveals, segments, code lines and connectors fully visible, and stops contour
+drift and shimmer; `app.js`/`privacy.js` also skip observers/count-ups when
+reduced motion is requested.
 
 Browser checks performed during this audit (headless Edge/Chromium):
 
@@ -261,16 +308,44 @@ Browser checks performed during this audit (headless Edge/Chromium):
   reveals/pills fully opaque with no transform, shimmer `none`/hidden, connector
   dash `0` with no transition, FAQ/toast transitions `0s`, and final stat/proof
   values unchanged.
+- Stack marquee: 9 unique marks per row duplicated once (`aria-hidden="true"`),
+  18 `.stack-mark` nodes per row; computed animation `stack-marquee-scroll` runs
+  46 s normal on row A and reverse on row B; the toggle sets
+  `aria-pressed="true"`, relabels to "Play stack marquee", and computes
+  `animation-play-state: paused` on both rows; resuming restores `running`.
+- Comparison chart: 3 group labels ("In-repo proof", "Hosted AI SRE · category
+  read", "Open-source SRE agent"), 7 rows (Cairn, 5 hosted peers, HolmesGPT),
+  6 segments per row; computed readouts are `5/6` for Cairn and `1/6` for each
+  hosted peer and HolmesGPT; summary, capability key, footnote and per-bar
+  `aria-label`s are present, and segments settle at transform `none`.
+- Showcase and closing: the default verify tab renders `.cairn/verify.json` /
+  `grounded` with six code lines and a caret; replay and memory tabs switch
+  `aria-pressed`, file, status (`offline`, `revalidated`) and code lines; lines
+  settle opaque. Closing contours compute `contours-drift`; the heading is 92 px
+  at 1440 px and 44 px at 390 px, with CTA buttons fitting at both widths.
+- Privacy page: title "Privacy & security — Cairn", only `privacy.js` loaded,
+  six section anchors, 6 summary cards, 7 data-table rows, 8 limit cards and
+  `aria-current="page"` on the active nav item; the table scrolls inside
+  `.table-scroll` at 390 px (316 px visible / 720 px scroll) without page
+  overflow, and the limits grid collapses to one column.
+- New layout checks at 390 px: no horizontal page overflow; comparison rows use
+  the `"peer readout" / "bar bar"` grid; the showcase panel (316 px) fits inside
+  the card (358 px); closing actions fit; desktop and mobile privacy views show
+  no page overflow.
+- Reduced motion for the new sections: stack marquee animation `none` with
+  duplicate hidden, benchmark segments and showcase lines fully visible with no
+  transform, code caret hidden, and closing contours static.
 
 Deployment: `.github/workflows/pages.yml` checks data freshness and deploys `ui/`
 to GitHub Pages on pushes to `main` (or manual dispatch). Enable **Settings →
 Pages → Build and deployment → GitHub Actions** once on the repository; the
 workflow fails at `configure-pages` until this is done, and it does not run
 from an unmerged branch. PR #10 was merged on 2026-12-24 (`b89ded4`). PR #13
-(`feat/competitive-benchmark`) carries the sourced benchmark, product-gap fixes
-and home benchmark/motion changes; PR #14 (`fix/codeql-action-v4`) bumps both
-CodeQL action steps to v4.39.7 and supersedes Dependabot PRs #12 and #4. All
-remaining PRs are left open for maintainer review; none are merged by this pass.
+(`feat/competitive-benchmark`) carries the sourced benchmark, product-gap fixes,
+home benchmark/motion changes, stack marquee, comparison chart, showcase,
+closing CTA and privacy page; PR #14 (`fix/codeql-action-v4`) bumps both CodeQL
+action steps to v4.39.7 and supersedes Dependabot PRs #12 and #4. All remaining
+PRs are left open for maintainer review; none are merged by this pass.
 PR #1 was merged on 2026-12-23 (`882e225`, containing the
 rename/code-intelligence commit `f263236`).
 
@@ -288,15 +363,15 @@ python evals/runner.py                    # PASSED 3/3 (100%), memory=3/3
 python scripts/verify.py                  # verify: 4/4 checks passed
 ```
 
-Test count: **185 tests** collected — **183 passed, 2 skipped** on the Windows
+Test count: **188 tests** collected — **186 passed, 2 skipped** on the Windows
 checkout (Python 3.12). The two skips are the symlink tests in
 `tests/test_security.py` that require symlink privilege; Linux CI (Python 3.11 and
-3.12) runs them. `tests/test_ui.py` ran all 14 tests (Node v24 available for the
+3.12) runs them. `tests/test_ui.py` ran all 17 tests (Node v24 available for the
 JavaScript parity and syntax checks), `tests/test_security.py` 23 (21 passed, 2
 skipped), `tests/test_memory.py` 20, `tests/test_cli.py` 6,
 `tests/test_verify.py` 12, `tests/test_loop.py` 14 and `tests/test_codeintel.py`
 12. `evals/test_evals.py` ran all 4. The browser checks in section 3 were
-performed separately with headless Edge/Chromium.
+performed separately with headless Edge/Chromium at 1440 px and 390 px.
 
 Benchmark scorecard (deterministic scripted cassettes):
 

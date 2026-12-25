@@ -14,7 +14,8 @@ No claim without a quote, no memory without a grounded report, no causal claim w
 - [SKILL.md](https://github.com/mahekmee/triage-agent/blob/main/SKILL.md): instructions for coding agents that want to install or use Cairn
 - [docs/ARCHITECTURE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/ARCHITECTURE.md): run flow, seams and invariants
 - [docs/AUDIT.md](https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md): release audit, plan matrix, security hardening and verification log
-- [ui/index.html](https://github.com/mahekmee/triage-agent/blob/main/ui/index.html): self-contained static demo (live verifier mirror, evidence highlights, benchmark scorecard, memory ledger)
+- [ui/index.html](https://github.com/mahekmee/triage-agent/blob/main/ui/index.html): self-contained static demo (live verifier mirror, evidence highlights, benchmark scorecard, comparison bar chart, stack marquee, showcase and memory ledger)
+- [ui/privacy.html](https://github.com/mahekmee/triage-agent/blob/main/ui/privacy.html): privacy and security page (static site, data flow, security model, limits, disclosure)
 - [SECURITY.md](https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md): threat model and reporting
 - [CONTRIBUTING.md](https://github.com/mahekmee/triage-agent/blob/main/CONTRIBUTING.md): development rules and change workflow
 - [CHANGELOG.md](https://github.com/mahekmee/triage-agent/blob/main/CHANGELOG.md): release history
@@ -43,4 +44,4 @@ No network or API key is needed for tests, replay, the static UI data check or e
 
 ## Static UI
 
-Open `ui/index.html` directly or run `python -m http.server 8000 -d ui`. The page has a strict CSP, no inline scripts/styles/handlers, no external fonts or requests, and renders all generated text with `textContent`. A home-screen benchmark strip surfaces the six-peer comparison, proof counts and stated gaps above the fold; reveals, proof reel, shimmer, count-up stats, flow connectors and FAQ motion are all static under `prefers-reduced-motion`. It is a demo mirror of the Python verifier, not a replacement for it.
+Open `ui/index.html` directly or run `python -m http.server 8000 -d ui`; `ui/privacy.html` is the standalone privacy and security page. Both pages have a strict CSP, no inline scripts/styles/handlers, no external fonts or requests, and render all generated text with `textContent`. A home-screen benchmark strip surfaces the six-peer comparison, proof counts and stated gaps above the fold; the landscape section pairs the sourced matrix with a six-capability comparison bar chart; a two-row stack marquee, an interactive verify/replay/memory showcase card and a full-bleed closing CTA complete the page. Reveals, proof reel, stack marquee, benchmark bars, code lines/caret, closing contours, shimmer, count-up stats, flow connectors and FAQ motion are all static (marquee wrapped, duplicates and caret hidden) under `prefers-reduced-motion`. It is a demo mirror of the Python verifier, not a replacement for it.

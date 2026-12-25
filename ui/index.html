@@ -28,7 +28,7 @@
         <a href="#benchmark">Benchmark</a>
         <a href="#landscape">Landscape</a>
         <a href="#memory">Memory</a>
-        <a href="#security">Security</a>
+        <a href="privacy.html">Privacy &amp; security</a>
         <a href="#faq">FAQ</a>
       </nav>
       <div class="topbar-actions">
@@ -114,6 +114,20 @@
           <strong>MIT</strong>
           <span>open source · only pydantic and the Python stdlib</span>
         </div>
+      </div>
+    </section>
+
+    <section class="trust-strip" id="stack" aria-labelledby="stack-title">
+      <div class="container trust-head" data-reveal>
+        <h2 id="stack-title">Built for the engineering teams <em>who will run it.</em></h2>
+        <button type="button" class="marquee-toggle" id="stack-marquee-toggle" aria-pressed="false" aria-label="Pause stack marquee">
+          <span class="marquee-toggle-icon" aria-hidden="true"></span>
+        </button>
+      </div>
+      <p class="trust-sub container" data-reveal>No customer logos yet. Every stack piece, format and model path below is in this repository today.</p>
+      <div class="stack-marquee" id="stack-marquee" role="group" aria-label="Stack, formats and model paths Cairn supports">
+        <div class="stack-marquee-row" id="stack-marquee-row-a"></div>
+        <div class="stack-marquee-row stack-marquee-row-reverse" id="stack-marquee-row-b"></div>
       </div>
     </section>
 
@@ -276,6 +290,26 @@
           <p>Hosted AI SRE platforms connect telemetry, triage alerts and now run investigations; open-source SRE agents query live stacks with any model. We reviewed their public product pages and compared what is actually exposed with what Cairn makes machine-checkable in your own repository.</p>
         </div>
 
+        <div class="bench-compare" data-reveal>
+          <h3 class="bench-statement">Claimed by the platform. <em>Proven in your repo.</em></h3>
+          <p class="bench-summary" id="bench-summary"></p>
+          <div class="card bench-chart-card">
+            <div class="bench-chart-head">
+              <div class="bench-legend" aria-label="Status legend">
+                <span class="bench-key"><i class="seg seg-full" aria-hidden="true"></i> proven in-repo</span>
+                <span class="bench-key"><i class="seg seg-partial" aria-hidden="true"></i> partial / claimed</span>
+                <span class="bench-key"><i class="seg seg-none" aria-hidden="true"></i> not claimed</span>
+              </div>
+              <span class="mono bench-count">6 capabilities · 3 categories</span>
+            </div>
+            <div class="bench-rows" id="bench-rows"></div>
+            <div class="bench-foot">
+              <ol class="bench-cap-key" id="bench-cap-key" aria-label="Capabilities shown in each bar"></ol>
+              <p class="bench-footnote" id="bench-footnote"></p>
+            </div>
+          </div>
+        </div>
+
         <div class="score-totals" id="landscape-proof"></div>
 
         <div class="card table-card" data-reveal>
@@ -359,6 +393,10 @@
           <p>CI actions are pinned to commit SHAs, CodeQL and Dependabot are configured, tests run with pytest plugin autoload disabled, and this UI ships a strict CSP with no external requests.</p>
         </article>
       </div>
+      <div class="security-more" data-reveal>
+        <a class="btn" href="privacy.html">Read the full privacy &amp; security page →</a>
+        <p class="mono small">No cookies · no analytics · no external requests · strict CSP</p>
+      </div>
       </div>
     </section>
 
@@ -433,19 +471,41 @@
       </div>
     </section>
 
-    <section class="section" aria-labelledby="adopt-title">
+    <section class="section showcase-section" id="showcase" aria-labelledby="showcase-title">
       <div class="container">
-      <div class="card adopt-card">
-        <div>
-          <p class="kicker">TRY THE HARNESS</p>
-          <h2 id="adopt-title">One alert in. <em>One grounded report out.</em></h2>
-          <p>Clone the repository, run the offline checks, then replay the demo incident against your own git repo. No API key is needed for tests, evals or replay.</p>
-        </div>
-        <div class="adopt-actions">
-          <a class="btn btn-primary" href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>
-          <a class="btn" href="https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md" target="_blank" rel="noopener noreferrer">Read the full audit ↗</a>
+        <div class="card showcase-card" id="showcase-card" data-reveal>
+          <img class="showcase-bg" src="assets/background.webp" alt="" width="2400" height="1350" loading="lazy" decoding="async">
+          <div class="showcase-copy">
+            <p class="kicker">Watch it work</p>
+            <h2 id="showcase-title">From alert to grounded report. <em>Checked at every step.</em></h2>
+            <p class="showcase-lede">The same contract runs in the CLI, the verifier and the memory ledger: quote what ran, name the change, and re-check it against git before it is remembered.</p>
+          </div>
+          <div class="showcase-tabs" role="group" aria-label="Choose a step to preview">
+            <button type="button" class="showcase-tab is-active" data-showcase-view="verify" aria-pressed="true">✓ verify</button>
+            <button type="button" class="showcase-tab" data-showcase-view="replay" aria-pressed="false">↻ replay</button>
+            <button type="button" class="showcase-tab" data-showcase-view="memory" aria-pressed="false">◈ memory</button>
+          </div>
+          <div class="showcase-panel" id="showcase-panel">
+            <div class="showcase-panel-head">
+              <span class="mono showcase-file" id="showcase-file">report.json</span>
+              <span class="chip mono showcase-status" id="showcase-status">verified</span>
+            </div>
+            <div class="showcase-code mono" id="showcase-code"></div>
+          </div>
         </div>
       </div>
+    </section>
+
+    <section class="closing" id="adopt" data-reveal aria-labelledby="adopt-title">
+      <div class="closing-contours" aria-hidden="true"></div>
+      <div class="container closing-inner">
+        <p class="kicker">Read-only · local-first · MIT</p>
+        <h2 id="adopt-title">That's the whole harness. <em>No frills. Just proof.</em></h2>
+        <p class="closing-sub">One alert in. One grounded report out. Your data stays on your machine.</p>
+        <div class="closing-actions">
+          <a class="btn btn-primary btn-lg" href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">Get started on GitHub ↗</a>
+          <a class="btn btn-lg" href="privacy.html">Privacy &amp; security</a>
+        </div>
       </div>
     </section>
   </main>
@@ -460,7 +520,8 @@
       <nav class="footer-links" aria-label="Project links">
         <a href="https://github.com/mahekmee/triage-agent" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://github.com/mahekmee/triage-agent/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
-        <a href="https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+        <a href="privacy.html">Privacy &amp; security</a>
+        <a href="https://github.com/mahekmee/triage-agent/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security policy</a>
         <a href="https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md" target="_blank" rel="noopener noreferrer">Audit</a>
         <a href="https://github.com/mahekmee/triage-agent/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a>
       </nav>

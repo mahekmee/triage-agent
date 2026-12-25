@@ -638,6 +638,176 @@
     }
   }
 
+  var BENCH_SHORT = {
+    "Per-claim quote verified verbatim against the named tool output": "Verbatim quote",
+    "Causal claim bound to a real git commit, path and symbol": "Git causality",
+    "Approved memory bound to report hash and revalidated against git": "Memory + hash",
+    "Deterministic offline replay with stale-cassette detection": "Offline replay",
+    "MIT, stdlib + pydantic, no framework or vector database": "MIT + stdlib",
+    "Live observability integrations, alerting and autonomous remediation": "Live stack",
+  };
+
+  function benchSegClass(state) {
+    if (state === "yes") return "seg-full";
+    if (state === "partial") return "seg-partial";
+    return "seg-none";
+  }
+
+  function benchCounts(matrix, col) {
+    var counts = { full: 0, partial: 0, none: 0 };
+    matrix.forEach(function (row) {
+      if (row[col] === "yes") counts.full += 1;
+      else if (row[col] === "partial") counts.partial += 1;
+      else counts.none += 1;
+    });
+    return counts;
+  }
+
+  function benchReadoutNote(counts) {
+    if (counts.partial && counts.none) {
+      return counts.partial + " partial · " + counts.none + " not claimed";
+    }
+    if (counts.partial) return counts.partial + " partial";
+    if (counts.none) return counts.none + " open by design";
+    return "all proven";
+  }
+
+  function setupBenchChart() {
+    var landscape = data.landscape;
+    var rowsNode = byId("bench-rows");
+    if (!landscape || !rowsNode) return;
+    var matrix = landscape.matrix || [];
+    clear(rowsNode);
+
+    var groups = [
+      {
+        label: "In-repo proof",
+        entries: [{ name: "Cairn", sub: "this repository", col: "cairn" }],
+      },
+      {
+        label: "Hosted AI SRE · category read",
+        entries: (landscape.peers || [])
+          .filter(function (peer) {
+            return /hosted/i.test(peer.kind || "");
+          })
+          .map(function (peer) {
+            return { name: peer.name, sub: peer.kind, col: "saas" };
+          }),
+      },
+      {
+        label: "Open-source SRE agent",
+        entries: (landscape.peers || [])
+          .filter(function (peer) {
+            return !/hosted/i.test(peer.kind || "");
+          })
+          .map(function (peer) {
+            return { name: peer.name, sub: peer.kind, col: "oss" };
+          }),
+      },
+    ];
+
+    var shortLabels = matrix.map(function (row, index) {
+      return BENCH_SHORT[row.capability] || "Capability " + (index + 1);
+    });
+
+    groups.forEach(function (group) {
+      if (!group.entries.length) return;
+      rowsNode.appendChild(make("p", "bench-group-label mono", group.label));
+      group.entries.forEach(function (entry) {
+        var counts = benchCounts(matrix, entry.col);
+        var row = make("div", "bench-row");
+
+        var label = make("div", "bench-peer");
+        append(label, make("strong", "", entry.name), make("span", "", entry.sub));
+        row.appendChild(label);
+
+        var detailList = matrix.map(function (cap, index) {
+          var state = cap[entry.col];
+          var read =
+            state === "yes"
+              ? "proven in-repo"
+              : state === "partial"
+                ? "partial or claimed"
+                : "not claimed";
+          return shortLabels[index] + ": " + read;
+        });
+        var note = benchReadoutNote(counts);
+        var bar = make("div", "bench-bar");
+        bar.setAttribute("role", "img");
+        bar.setAttribute("aria-label", detailList.join("; "));
+        matrix.forEach(function (cap) {
+          bar.appendChild(make("span", "seg " + benchSegClass(cap[entry.col])));
+        });
+        row.appendChild(bar);
+
+        var readout = make("div", "bench-readout");
+        readout.setAttribute(
+          "aria-label",
+          entry.name + ": " + counts.full + " of " + matrix.length + " proven, " + note
+        );
+        append(
+          readout,
+          make("strong", "mono", counts.full + " / " + matrix.length),
+          make("span", "", note)
+        );
+        row.appendChild(readout);
+
+        rowsNode.appendChild(row);
+      });
+    });
+
+    var key = byId("bench-cap-key");
+    if (key) {
+      clear(key);
+      shortLabels.forEach(function (label, index) {
+        var item = document.createElement("li");
+        append(
+          item,
+          make("span", "mono", "0" + (index + 1)),
+          make("span", "", label)
+        );
+        key.appendChild(item);
+      });
+    }
+
+    var summary = byId("bench-summary");
+    if (summary) {
+      var cairn = benchCounts(matrix, "cairn");
+      var hosted = benchCounts(matrix, "saas");
+      var oss = benchCounts(matrix, "oss");
+      summary.textContent =
+        "Across " +
+        matrix.length +
+        " capabilities: Cairn proves " +
+        cairn.full +
+        " in-repo and leaves " +
+        cairn.none +
+        " open by design; hosted AI SRE reads " +
+        hosted.full +
+        " full, " +
+        hosted.partial +
+        " partial and " +
+        hosted.none +
+        " not claimed; the open-source agent reads " +
+        oss.full +
+        " full, " +
+        oss.partial +
+        " partial and " +
+        oss.none +
+        " not claimed.";
+    }
+
+    var footnote = byId("bench-footnote");
+    if (footnote) {
+      footnote.textContent =
+        "Each bar shows the " +
+        matrix.length +
+        " capabilities in the matrix below, in order. Hosted peers share the category-level public-page read; each peer card below states its own claim and what it leaves open. Reviewed " +
+        landscape.reviewed +
+        ".";
+    }
+  }
+
   function capabilityCell(state, noteText) {
     var cell = make("div", "cell-stack cap-cell");
     append(
@@ -863,6 +1033,204 @@
         )
       );
     }
+  }
+
+  /* ------------------------------------------------------------- showcase */
+
+  function showcaseViews() {
+    var showcase = data.showcase || {};
+    var report = showcase.report || {};
+    var change = report.causal_change || {};
+    var evidence = showcase.evidence_checks || [];
+    var firstSource = evidence[0] ? evidence[0].source : "query_logs";
+    var tools = Object.keys(data.verifier.tool_outputs || {}).sort();
+    var approved = data.memory.approved || {};
+    var commit = String(change.commit || "").slice(0, 7);
+    var prior = report.past_context ? String(report.past_context).split(":")[0] : "";
+    var sha = String(approved.report_sha256 || "").slice(0, 12);
+
+    var verifyLines = [
+      ["$ cairn verify --report report.json --transcript transcript.json", "cmd"],
+      ["✓ evidence[0].quote  matched " + firstSource + " verbatim", "ok"],
+      ["✓ causal_change  " + commit + " · " + (change.path || "?"), "ok"],
+      ["✓ symbol  " + (change.symbol || "?"), "ok"],
+    ];
+    if (prior) {
+      verifyLines.push(["✓ past_context  " + prior + " cited from memory", "ok"]);
+    }
+    verifyLines.push([
+      "PASS · " + evidence.length + " quotes · commit, path and symbol grounded",
+      "accent",
+    ]);
+
+    return {
+      verify: {
+        file: ".cairn/verify.json",
+        status: "grounded",
+        lines: verifyLines,
+      },
+      replay: {
+        file: "evals/cassettes/" + (showcase.case || "disk_full") + ".json",
+        status: "offline",
+        lines: [
+          [
+            '$ cairn triage "…" --replay evals/cassettes/' +
+              (showcase.case || "disk_full") +
+              ".json",
+            "cmd",
+          ],
+          ["→ read-only tools: " + tools.join(" · "), "dim"],
+          [
+            "→ " +
+              plural(showcase.steps || 0, "step", "steps") +
+              " · " +
+              plural(showcase.tool_calls || 0, "tool call", "tool calls") +
+              " · " +
+              formatCost(showcase.cost_usd),
+            "dim",
+          ],
+          ["✓ every evidence quote matched a real tool output", "ok"],
+          [
+            "STATUS: " + (showcase.status || "ok") + " · no live model · no network",
+            "accent",
+          ],
+        ],
+      },
+      memory: {
+        file: "incidents/" + (approved.name || "INC-001.md"),
+        status: "revalidated",
+        lines: [
+          ["$ cairn remember --report report.json --approved-by alice --repo .", "cmd"],
+          ["wrote incidents/" + (approved.name || "INC-001.md"), "dim"],
+          ["approved_by  " + (approved.approved_by || "alice") + " · report_sha256  " + sha + "…", "dim"],
+          ["✓ causal change revalidated against git", "ok"],
+          ["$ cairn memory --verify --repo .demo-repo", "cmd"],
+          ["OK · 1 note verified · stale refs rejected", "accent"],
+        ],
+      },
+    };
+  }
+
+  function setupShowcase() {
+    var code = byId("showcase-code");
+    if (!code) return;
+    var file = byId("showcase-file");
+    var status = byId("showcase-status");
+    var tabs = Array.prototype.slice.call(
+      document.querySelectorAll(".showcase-tab")
+    );
+    var views = showcaseViews();
+
+    function show(name) {
+      var view = views[name] || views.verify;
+      clear(code);
+      view.lines.forEach(function (line) {
+        var row = make("div", "code-line code-" + (line[1] || "dim"));
+        row.textContent = line[0];
+        code.appendChild(row);
+      });
+      var caretLine = make("div", "code-line code-caret-line");
+      caretLine.appendChild(make("span", "code-caret"));
+      code.appendChild(caretLine);
+      if (file) file.textContent = view.file;
+      if (status) status.textContent = view.status;
+      tabs.forEach(function (tab) {
+        var active = tab.getAttribute("data-showcase-view") === name;
+        tab.classList.toggle("is-active", active);
+        tab.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        show(tab.getAttribute("data-showcase-view"));
+      });
+    });
+    show("verify");
+  }
+
+  /* ------------------------------------------------------------ stack marquee */
+
+  var STACK_ROWS = [
+    [
+      ["git", "serif"],
+      ["GitHub Actions", "bold"],
+      ["any CI runner", "sans"],
+      ["Python 3.11+", "mono"],
+      ["Pydantic", "serif"],
+      ["stdlib only", "caps"],
+      ["MIT license", "mono"],
+      ["POSIX + Windows", "sans"],
+      ["no vector DB", "italic"],
+    ],
+    [
+      ["JSON telemetry", "mono"],
+      ["logs.txt / *.log", "mono"],
+      ["deploys.jsonl", "mono"],
+      ["metrics.csv", "mono"],
+      ["Markdown memory", "serif"],
+      ["index.jsonl", "mono"],
+      ["Anthropic", "bold"],
+      ["OpenAI-compatible", "caps"],
+      ["offline replay", "italic"],
+    ],
+  ];
+
+  function buildStackRow(node, items) {
+    if (!node) return;
+    clear(node);
+    var track = make("div", "stack-marquee-track");
+    [false, true].forEach(function (duplicate) {
+      var group = make(
+        "div",
+        "stack-marquee-group" + (duplicate ? " stack-marquee-dup" : "")
+      );
+      if (duplicate) group.setAttribute("aria-hidden", "true");
+      items.forEach(function (item) {
+        group.appendChild(
+          make("span", "stack-mark stack-mark-" + item[1], item[0])
+        );
+      });
+      track.appendChild(group);
+    });
+    node.appendChild(track);
+  }
+
+  function setupStackMarquee() {
+    var rowA = byId("stack-marquee-row-a");
+    var rowB = byId("stack-marquee-row-b");
+    var marquee = byId("stack-marquee");
+    var toggle = byId("stack-marquee-toggle");
+    if (!rowA || !rowB || !marquee) return;
+    buildStackRow(rowA, STACK_ROWS[0]);
+    buildStackRow(rowB, STACK_ROWS[1]);
+
+    var userPaused = false;
+    if (toggle) {
+      toggle.addEventListener("click", function () {
+        userPaused = !userPaused;
+        marquee.classList.toggle("is-paused", userPaused);
+        toggle.setAttribute("aria-pressed", userPaused ? "true" : "false");
+        toggle.setAttribute(
+          "aria-label",
+          (userPaused ? "Play" : "Pause") + " stack marquee"
+        );
+      });
+    }
+
+    if (!window.IntersectionObserver) {
+      marquee.classList.add("in");
+      return;
+    }
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          entry.target.classList.toggle("in", entry.isIntersecting);
+        });
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(marquee);
   }
 
   /* ------------------------------------------------------------- motion */
@@ -1159,8 +1527,11 @@
     setupEvidence();
     setupBenchmark();
     setupHomeBenchmark();
+    setupBenchChart();
     setupLandscape();
     setupMemory();
+    setupShowcase();
+    setupStackMarquee();
     setupFaq();
     setupReveal();
     setupShimmer();
