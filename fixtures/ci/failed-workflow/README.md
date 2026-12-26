@@ -7,6 +7,9 @@ GitHub Actions run and contains no customer data.
 - `logs.txt` is read by the zero-dependency `files` connector
   (`cairn triage --source-dir fixtures/ci/failed-workflow`) and exposed to the
   agent only through `query_logs`.
+- `junit.xml` is a synthetic JUnit XML test report for the same failed
+  `test_write_segment` case, read by `cairn investigate --junit` (or alongside
+  `--failure logs.txt`) through the deterministic local-input collector.
 - `run.json` records the workflow/job/ref metadata for humans; the connector
   ignores it.
 

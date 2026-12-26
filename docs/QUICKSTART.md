@@ -70,18 +70,21 @@ If `--repo` points at a directory that already contains files, `cairn demo` refu
 
 Prefer Python? From a clone, run the same demo with `python scripts/demo.py` (it accepts the same flags).
 
-### Structured investigation from a local failure log
+### Structured investigation from a local failure log or JUnit XML
 
-The 0.3.0 path emits a stable `InvestigationReport` (schema `1.0`) and works from a plain failure log with no model or network:
+The 0.3.0 path emits a stable `InvestigationReport` (schema `1.0`) and works from a plain failure log and/or JUnit XML test reports with no model or network:
 
 ```bash
 cairn investigate --repo . --failure fixtures/ci/failed-workflow/logs.txt --deterministic
+cairn investigate --repo . --junit fixtures/ci/failed-workflow/junit.xml --deterministic
+cairn investigate --repo . --failure fixtures/ci/failed-workflow/logs.txt \
+  --junit fixtures/ci/failed-workflow/junit.xml --deterministic
 cairn investigate --repo . --failure ./failure.log --deterministic --format json --save-report report.json --quiet
 cairn report report.json --format markdown
 cairn benchmark run
 ```
 
-`--deterministic` collects evidence and runs the deterministic rule-table classification; no model is called, so the report is `inconclusive` by design and says so. Without `--deterministic` (or `--replay CASSETTE`), a configured provider proposes claims and hypotheses from catalog evidence IDs and deterministic verification decides their status. `cairn benchmark run` evaluates the bundled 66-case synthetic dataset offline; see [EVALUATION.md](EVALUATION.md).
+`--junit PATH` is repeatable and may be used with or without `--failure`; at least one of the two inputs is required. JUnit reports are parsed with the standard library only: bytes, test-case counts and retained failing details are bounded, DTD/entity declarations are rejected, missing/malformed/oversized reports become non-`ok` `junit_report` evidence plus collection issues, and contents are scrubbed before storage or prompting. `--deterministic` collects evidence and runs the deterministic rule-table classification; no model is called, so the report is `inconclusive` by design and says so. Without `--deterministic` (or `--replay CASSETTE`), a configured provider proposes claims and hypotheses from catalog evidence IDs and deterministic verification decides their status. `cairn benchmark run` evaluates the bundled 66-case synthetic dataset offline; see [EVALUATION.md](EVALUATION.md).
 
 ## 3. Re-verify the saved report offline
 

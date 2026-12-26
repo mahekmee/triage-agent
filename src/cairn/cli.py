@@ -10,6 +10,7 @@
     cairn forget INC-001
     cairn bench
     cairn investigate --repo . --failure ./fixtures/failure.log
+    cairn investigate --repo . --junit ./reports/junit.xml --deterministic
     cairn github investigate --repository owner/repo --run-id RUN_ID
     cairn github investigate --event-path "$GITHUB_EVENT_PATH"
     cairn report report.json --format markdown
@@ -517,17 +518,27 @@ def _finish_investigation(result: InvestigationResult, args: argparse.Namespace)
 
 def _cmd_investigate(args: argparse.Namespace) -> int:
     settings = _apply_overrides(load_settings(), args)
+    junit_args = list(getattr(args, "junit", None) or [])
+    if not args.failure and not junit_args:
+        return _fail("investigate requires --failure and/or --junit")
     provider, error = _structured_provider(args, settings)
     if error:
         return _fail(error)
     repo_root = Path(settings.repo_root).expanduser().resolve()
-    failure_path = Path(args.failure).expanduser()
+    failure_path = Path(args.failure).expanduser() if args.failure else None
+    junit_paths = [Path(raw).expanduser() for raw in junit_args]
     deterministic = bool(args.deterministic)
     if not args.quiet:
-        print(
-            f"cairn: collecting local failure log {failure_path} in {repo_root} ...",
-            file=sys.stderr,
-        )
+        if failure_path is not None:
+            print(
+                f"cairn: collecting local failure log {failure_path} in {repo_root} ...",
+                file=sys.stderr,
+            )
+        for junit_path in junit_paths:
+            print(
+                f"cairn: collecting local JUnit XML report {junit_path} in {repo_root} ...",
+                file=sys.stderr,
+            )
     budget = None if deterministic else Budget(
         max_steps=settings.max_steps, max_cost_usd=settings.max_cost_usd
     )
@@ -535,6 +546,7 @@ def _cmd_investigate(args: argparse.Namespace) -> int:
         result = investigate_local(
             repo_root,
             failure_path,
+            junit_paths=junit_paths,
             provider=None if deterministic else provider,  # type: ignore[arg-type]
             settings=settings,
             budget=budget,
@@ -786,9 +798,19 @@ def _parser() -> argparse.ArgumentParser:
 
     inv = sub.add_parser(
         "investigate",
-        help="investigate a local CI failure log and emit a structured report",
+        help="investigate a local CI failure log and/or JUnit XML report",
     )
-    inv.add_argument("--failure", required=True, help="path to the failed job log")
+    inv.add_argument(
+        "--failure", default=None,
+        help="path to the failed job log (required unless --junit is given)",
+    )
+    inv.add_argument(
+        "--junit", action="append", default=[], metavar="PATH",
+        help=(
+            "path to a JUnit XML test report (repeatable; may be used with "
+            "or without --failure)"
+        ),
+    )
     add_investigation_options(inv)
     inv.set_defaults(func=_cmd_investigate)
 

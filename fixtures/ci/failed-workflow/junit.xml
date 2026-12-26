@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="pytest" tests="2" failures="1" errors="0" skipped="0" time="0.42">
+  <testsuite name="pytest" tests="2" failures="1" errors="0" skipped="0"
+             timestamp="2026-10-17T02:15:58Z" time="0.42">
+    <testcase classname="tests.test_ingest" name="test_parse_segment" time="0.08"/>
+    <testcase classname="tests.test_ingest" name="test_write_segment" time="0.34">
+      <failure type="OSError" message="[Errno 28] No space left on device">
+tests/test_ingest.py:42: in test_write_segment
+    write_segment(seg)
+E   OSError: [Errno 28] No space left on device
+      </failure>
+    </testcase>
+  </testsuite>
+</testsuites>

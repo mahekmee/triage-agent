@@ -16,6 +16,7 @@ Cairn is local-first and read-only by construction. This page explains what Cair
 |---|---|---|
 | Task / alert text | CLI argument, a local failure-log task, or the `workflow_run` metadata in an Actions step | User message |
 | Failure log (structured path) | `cairn investigate --failure PATH` (local, max 2 MiB) or failed job logs from the GitHub Actions REST API (`cairn github investigate`, max 2 MiB each) | Scrubbed, bounded evidence records and prompt excerpts |
+| JUnit XML test report (structured path) | `cairn investigate --junit PATH` (local, repeatable, max 2 MiB each, with or without `--failure`) | Scrubbed, bounded `junit_report` evidence (suite/test counts and retained failing test cases) and prompt excerpts |
 | Workflow run, jobs, commit, diff, associated PRs and history (structured path) | GitHub Actions REST API with `GITHUB_TOKEN`/`GH_TOKEN` | Normalized evidence records (JSON/patch/log content, scrubbed and clipped) |
 | Job logs (legacy path) | `--source-dir` (`logs.txt` / `*.log`) or `--fixture` JSON | Only through the read-only `query_logs` tool |
 | Deploy events (legacy path) | `--source-dir` (`deploys.json` or `deploys.jsonl`) or `--fixture` | Only through `list_deploys` |

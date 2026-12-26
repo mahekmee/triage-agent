@@ -4,6 +4,12 @@ All notable changes are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning: [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **JUnit XML local input (`--junit`)** — `cairn investigate --junit PATH` accepts one or more JUnit XML test reports, alone or alongside `--failure`, and turns each report into deterministic, scrubbed `junit_report` evidence (`local_inputs.py`, `collection.py`). The summary line reports suite/test/failure/error/skip counts and retained failed/errored test cases with class, file, message and bounded stack trace; `junit_report` is classified by a new deterministic test-failure rule and is a first-class failure source for claim verification and the report's relevant logs. Parsing uses the standard library only, rejects DTD/ENTITY declarations, bounds input bytes (2 MiB), test cases (5000), retained failing cases (15), attribute lengths and stack-trace text, and scrubs secrets before storage. Missing, unreadable, oversized, malformed or non-file inputs are recorded as non-`ok` evidence plus collection issues (never silently dropped), and JUnit-only or mixed collections are deterministic and lossless across catalog JSON. A synthetic fixture is bundled at `fixtures/ci/failed-workflow/junit.xml`; tests are in `tests/test_local_inputs.py`.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

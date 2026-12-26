@@ -8,12 +8,12 @@ Cairn's difference is that it **verifies the evidence behind its conclusions**. 
 
 ### Normalized immutable evidence (`src/cairn/evidence.py`)
 
-Every collected item (workflow run, job, job log, commit, diff, associated PR, history, local failure log, git history/diff, read-only tool output) is an `EvidenceRecord` with:
+Every collected item (workflow run, job, job log, commit, diff, associated PR, history, local failure log, JUnit XML report, git history/diff, read-only tool output) is an `EvidenceRecord` with:
 
 | Field | Meaning |
 |---|---|
 | `evidence_id` | Deterministic `ev_<12 hex>`, derived from source type, source identifier, content hash and collection status; rejected if malformed |
-| `source_type` | e.g. `github_run`, `github_job`, `github_log`, `github_commit`, `github_diff`, `github_pr`, `github_history`, `local_log`, `git_history`, `git_diff`, `tool`, `memory`, `config` |
+| `source_type` | e.g. `github_run`, `github_job`, `github_log`, `github_commit`, `github_diff`, `github_pr`, `github_history`, `local_log`, `junit_report`, `git_history`, `git_diff`, `tool`, `memory`, `config` |
 | `source_id` | Provider/repository/path identifier (for tools: `tool/<name>/<hash>`) |
 | `timestamp` | Source timestamp when known |
 | `repository`, `commit_sha`, `file_path` | Context (SHA validated as 7–40 hex; paths bounded and NUL-free) |
@@ -22,7 +22,7 @@ Every collected item (workflow run, job, job log, commit, diff, associated PR, h
 | `collection_status` | `ok`, `truncated`, `missing`, `expired`, `permission_denied`, `rate_limited` or `error` |
 | `provenance` | Read-only mapping with collector, endpoint, error kind, clipping or truncation metadata |
 
-Records are frozen (`MappingProxyType` provenance) and deduplicated on identical entries. Missing or failed collection is explicit evidence plus a `collection_issues` note; an `ok` record must have content or a content reference. Content over the inline limit is stored once in a content-addressed, symlink-safe `BlobStore` when one is supplied, referenced by hash and given a truncated preview; without a blob store the preview is marked `truncated` and `full_content=not_stored`. Catalog serialization (`to_dict`/`from_dict`) is lossless and rejects unknown keys, bad IDs, bad statuses and content/hash mismatches.
+Records are frozen (`MappingProxyType` provenance) and deduplicated on identical entries. Missing or failed collection is explicit evidence plus a `collection_issues` note; an `ok` record must have content or a content reference. Local JUnit XML reports are parsed deterministically with the standard library only: DTD/entity declarations are rejected, bytes/test-case counts/retained failing cases/stack-trace text are bounded, syntax/root errors become `error` evidence, missing files become `missing` and oversized files become `truncated`, each with a collection issue. Content over the inline limit is stored once in a content-addressed, symlink-safe `BlobStore` when one is supplied, referenced by hash and given a truncated preview; without a blob store the preview is marked `truncated` and `full_content=not_stored`. Catalog serialization (`to_dict`/`from_dict`) is lossless and rejects unknown keys, bad IDs, bad statuses and content/hash mismatches.
 
 ### Deterministic claim verification (`src/cairn/claims.py`)
 

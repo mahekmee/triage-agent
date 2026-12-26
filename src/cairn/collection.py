@@ -8,6 +8,7 @@ with a non-ok collection status instead of silently dropping them.
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -15,6 +16,7 @@ from typing import Any, Literal
 from cairn import codeintel
 from cairn.codeintel import GitError
 from cairn.evidence import BlobStore, EvidenceCatalog
+from cairn.local_inputs import MAX_JUNIT_BYTES, collect_junit_reports
 from cairn.scrubbing import scrub_text
 
 MAX_LOCAL_LOG_BYTES = 2 * 1024 * 1024
@@ -78,9 +80,19 @@ class CollectionResult:
         }
 
 
-def local_task(repo_root: Path, failure_name: str) -> str:
+def local_task(
+    repo_root: Path, failure_name: str | None, junit_names: Sequence[str] = ()
+) -> str:
+    if not junit_names:
+        subject = f"CI failure log `{failure_name}`"
+    elif failure_name is None:
+        rendered = ", ".join(f"`{name}`" for name in junit_names)
+        subject = f"JUnit XML report(s) {rendered}"
+    else:
+        rendered = ", ".join(f"`{name}`" for name in junit_names)
+        subject = f"CI failure log `{failure_name}` and JUnit XML report(s) {rendered}"
     return (
-        f"CI failure log `{failure_name}` in repository `{repo_root.name}`. "
+        f"{subject} in repository `{repo_root.name}`. "
         "Investigate the failure, cite normalized evidence IDs, and correlate it "
         "with code changes only where the evidence supports that."
     )
@@ -88,53 +100,72 @@ def local_task(repo_root: Path, failure_name: str) -> str:
 
 def collect_local_failure(
     repo_root: Path | str,
-    failure_path: Path | str,
+    failure_path: Path | str | None = None,
     *,
+    junit_paths: Sequence[Path | str] = (),
     catalog: EvidenceCatalog | None = None,
     blob_store: BlobStore | None = None,
     max_log_bytes: int = MAX_LOCAL_LOG_BYTES,
+    max_junit_bytes: int = MAX_JUNIT_BYTES,
 ) -> CollectionResult:
-    """Collect one local failure log plus read-only git history evidence."""
+    """Collect local failure log and/or JUnit XML plus read-only git evidence."""
     root = Path(repo_root).expanduser()
     if not root.exists() or not root.is_dir():
         raise CollectionError(f"repository path is not a directory: {root}")
     root = root.resolve()
-    failure = Path(failure_path).expanduser()
-    if not failure.exists():
-        raise CollectionError(f"failure log does not exist: {failure}")
-    if not failure.is_file():
-        raise CollectionError(f"failure log is not a regular file: {failure}")
-    failure = failure.resolve()
+    junit_list = list(junit_paths)
+    if failure_path is None and not junit_list:
+        raise CollectionError(
+            "at least one local input is required: a failure log path or a JUnit XML report"
+        )
+    failure: Path | None = None
+    if failure_path is not None:
+        failure = Path(failure_path).expanduser()
+        if not failure.exists():
+            raise CollectionError(f"failure log does not exist: {failure}")
+        if not failure.is_file():
+            raise CollectionError(f"failure log is not a regular file: {failure}")
+        failure = failure.resolve()
 
     if catalog is None:
         catalog = EvidenceCatalog(blob_store=blob_store)
     issues: list[str] = []
 
-    raw = failure.read_bytes() if failure.stat().st_size <= max_log_bytes + 1 else (
-        failure.open("rb").read(max_log_bytes + 1)
-    )
-    truncated = len(raw) > max_log_bytes
-    if truncated:
-        raw = raw[:max_log_bytes]
-    text = raw.decode("utf-8", errors="replace")
-    scrubbed, redactions = scrub_text(text)
-    provenance: dict[str, str] = {
-        "collector": "local",
-        "file": failure.name,
-        "redactions": str(redactions),
-    }
-    if truncated:
-        provenance["truncated_at_bytes"] = str(max_log_bytes)
-    log_record = catalog.add(
-        source_type="local_log",
-        source_id=f"local-log/{failure.name}",
-        content=scrubbed,
-        collection_status="truncated" if truncated else "ok",
+    log_record = None
+    if failure is not None:
+        raw = failure.read_bytes() if failure.stat().st_size <= max_log_bytes + 1 else (
+            failure.open("rb").read(max_log_bytes + 1)
+        )
+        truncated = len(raw) > max_log_bytes
+        if truncated:
+            raw = raw[:max_log_bytes]
+        text = raw.decode("utf-8", errors="replace")
+        scrubbed, redactions = scrub_text(text)
+        provenance: dict[str, str] = {
+            "collector": "local",
+            "file": failure.name,
+            "redactions": str(redactions),
+        }
+        if truncated:
+            provenance["truncated_at_bytes"] = str(max_log_bytes)
+        log_record = catalog.add(
+            source_type="local_log",
+            source_id=f"local-log/{failure.name}",
+            content=scrubbed,
+            collection_status="truncated" if truncated else "ok",
+            repository=root.name,
+            provenance=provenance,
+        )
+        if truncated:
+            issues.append(f"failure log exceeded {max_log_bytes} bytes and was truncated")
+
+    junit_records, junit_issues = collect_junit_reports(
+        catalog,
+        junit_list,
         repository=root.name,
-        provenance=provenance,
+        max_bytes=max_junit_bytes,
     )
-    if truncated:
-        issues.append(f"failure log exceeded {max_log_bytes} bytes and was truncated")
+    issues.extend(junit_issues)
 
     # Recent git history is collected deterministically if the directory is a repo.
     try:
@@ -154,13 +185,23 @@ def collect_local_failure(
             },
         )
 
+    junit_names = [
+        Path(raw).name for raw in junit_list if isinstance(raw, (str, Path)) and str(raw)
+    ]
+    refs: dict[str, Any] = {"junit_evidence_ids": [r.evidence_id for r in junit_records]}
+    if log_record is not None:
+        refs["failure_evidence_id"] = log_record.evidence_id
     return CollectionResult(
         catalog=catalog,
         source="local",
-        task=local_task(root, failure.name),
+        task=local_task(
+            root,
+            failure.name if failure is not None else None,
+            junit_names,
+        ),
         repository=root.name,
         collection_issues=tuple(issues),
-        refs={"failure_evidence_id": log_record.evidence_id},
+        refs=refs,
     )
 
 

@@ -631,7 +631,7 @@ def _default_steps(
     missing_logs = [
         record.evidence_id
         for record in failed_evidence
-        if record.source_type in ("github_log", "local_log", "github_run")
+        if record.source_type in ("github_log", "local_log", "junit_report", "github_run")
     ]
     if classification.category == "unknown" or not classification.evidence_ids:
         steps.append(

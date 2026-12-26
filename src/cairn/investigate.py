@@ -20,6 +20,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -736,17 +737,19 @@ def run_deterministic_investigation(
 
 def investigate_local(
     repo_root: Path | str,
-    failure_path: Path | str,
+    failure_path: Path | str | None = None,
     *,
+    junit_paths: Sequence[Path | str] = (),
     provider: Provider | None = None,
     settings: Settings | None = None,
     budget: Budget | None = None,
     max_log_bytes: int | None = None,
+    max_junit_bytes: int | None = None,
     blob_store_dir: Path | str | None = None,
     transcript_mode: TranscriptMode | None = None,
     deterministic: bool = False,
 ) -> InvestigationResult:
-    """Collect one local failure log plus git history and investigate it.
+    """Collect local failure log and/or JUnit XML plus git history and investigate.
 
     With ``deterministic=True`` no model is invoked: collection and the
     deterministic failure classification are returned as a baseline report.
@@ -757,9 +760,14 @@ def investigate_local(
     root = Path(repo_root).expanduser().resolve()
     settings = replace(base, repo_root=str(root))
     blob_store = BlobStore(blob_store_dir) if blob_store_dir is not None else None
-    kwargs: dict[str, Any] = {"blob_store": blob_store}
+    kwargs: dict[str, Any] = {
+        "junit_paths": tuple(junit_paths),
+        "blob_store": blob_store,
+    }
     if max_log_bytes is not None:
         kwargs["max_log_bytes"] = max_log_bytes
+    if max_junit_bytes is not None:
+        kwargs["max_junit_bytes"] = max_junit_bytes
     collection = collect_local_failure(root, failure_path, **kwargs)
     if deterministic:
         return run_deterministic_investigation(collection, settings=settings)
