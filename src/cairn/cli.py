@@ -9,18 +9,33 @@
     cairn memory [query] [--verify] [--why]
     cairn forget INC-001
     cairn bench
+    cairn investigate --repo . --failure ./fixtures/failure.log
+    cairn github investigate --repository owner/repo --run-id RUN_ID
+    cairn github investigate --event-path "$GITHUB_EVENT_PATH"
+    cairn report report.json --format markdown
+    cairn benchmark run [--format json]
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from contextlib import suppress
 from pathlib import Path
 
+from cairn.collection import CollectionError
 from cairn.config import Settings, load_settings
 from cairn.formatters import format_incident_report
+from cairn.github_actions import (
+    GitHubAPIError,
+    GitHubEventError,
+    github_token_from_env,
+    load_event_file,
+    parse_workflow_run_event,
+)
+from cairn.investigate import InvestigationResult, investigate_github, investigate_local
 from cairn.loop import build_provider, run
 from cairn.memory import (
     MemoryError,
@@ -31,7 +46,9 @@ from cairn.memory import (
     write_incident,
 )
 from cairn.output import IncidentReport
-from cairn.providers import MockProvider, RecordingProvider
+from cairn.providers import MockProvider, ProviderError, RecordingProvider
+from cairn.reporting import InvestigationReport
+from cairn.scrubbing import scrub_text
 from cairn.types import Budget
 from cairn.verify import build_transcript, parse_transcript, verify_report
 
@@ -40,6 +57,7 @@ LIVE_PROVIDERS = {"anthropic", "openai-compatible", "openai_compatible", "openai
 MAX_ALERT_CHARS = 8000
 MAX_REPORT_BYTES = 1024 * 1024
 MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024
+MAX_INVESTIGATION_REPORT_BYTES = 4 * 1024 * 1024
 
 
 def _read_input(path_text: str, limit: int, label: str) -> str:
@@ -436,6 +454,208 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# investigate / github investigate / report / benchmark
+# --------------------------------------------------------------------------- #
+
+
+def _structured_provider(
+    args: argparse.Namespace, settings: Settings
+) -> tuple[object | None, str | None]:
+    """Resolve the provider for structured investigations.
+
+    Returns ``(provider, error)``. ``error`` is a configuration message that
+    maps to exit code 2; ``(None, None)`` means deterministic mode (no model).
+    """
+    if getattr(args, "deterministic", False):
+        return None, None
+    replay = getattr(args, "replay", None)
+    if replay:
+        try:
+            return MockProvider.from_cassette(replay), None
+        except Exception as exc:
+            return None, scrub_text(f"cannot load replay cassette: {exc}")[0]
+    try:
+        return build_provider(settings), None
+    except ProviderError as exc:
+        return None, f"{exc} (or pass --deterministic to run without a model)"
+    except Exception as exc:
+        return None, scrub_text(f"{type(exc).__name__}: {exc}")[0]
+
+
+def _finish_investigation(result: InvestigationResult, args: argparse.Namespace) -> int:
+    """Print/save the structured report and map the run status to an exit code.
+
+    Exit codes: 0 when the investigation completed (``status == ok``, even if
+    the evidence only supports an ``inconclusive`` report), 1 when it did not
+    complete cleanly (provider error, invalid/ungrounded output, budget
+    exhaustion, stale cassette), 2 for usage/input/configuration errors.
+    """
+    report = result.report
+    quiet = bool(getattr(args, "quiet", False))
+    if not quiet:
+        print(
+            f"cairn: status={result.status} investigation={report.investigation_status} "
+            f"category={report.failure_classification.category} "
+            f"evidence={report.execution.evidence_count} "
+            f"collection_issues={report.execution.collection_issues}",
+            file=sys.stderr,
+        )
+        if result.reason:
+            print(f"cairn: reason={result.reason}", file=sys.stderr)
+    if getattr(args, "save_report", None):
+        error = _write_output(args.save_report, report.to_json() + "\n", "report")
+        if error:
+            return _fail(error)
+    _configure_stdout_for_markdown()
+    output_format = (getattr(args, "format", None) or "markdown").lower()
+    if output_format == "json":
+        print(report.to_json())
+    else:
+        sys.stdout.write(report.to_markdown())
+    return 0 if result.status == "ok" else 1
+
+
+def _cmd_investigate(args: argparse.Namespace) -> int:
+    settings = _apply_overrides(load_settings(), args)
+    provider, error = _structured_provider(args, settings)
+    if error:
+        return _fail(error)
+    repo_root = Path(settings.repo_root).expanduser().resolve()
+    failure_path = Path(args.failure).expanduser()
+    deterministic = bool(args.deterministic)
+    if not args.quiet:
+        print(
+            f"cairn: collecting local failure log {failure_path} in {repo_root} ...",
+            file=sys.stderr,
+        )
+    budget = None if deterministic else Budget(
+        max_steps=settings.max_steps, max_cost_usd=settings.max_cost_usd
+    )
+    try:
+        result = investigate_local(
+            repo_root,
+            failure_path,
+            provider=None if deterministic else provider,  # type: ignore[arg-type]
+            settings=settings,
+            budget=budget,
+            deterministic=deterministic,
+        )
+    except CollectionError as exc:
+        return _fail(str(exc))
+    except Exception as exc:
+        return _fail(scrub_text(f"{type(exc).__name__}: {exc}")[0], code=1)
+    return _finish_investigation(result, args)
+
+
+def _cmd_github_investigate(args: argparse.Namespace) -> int:
+    settings = _apply_overrides(load_settings(), args)
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip()
+    repository = (args.repository or "").strip() or None
+    run_id: int | str | None = args.run_id
+    if args.event_path:
+        if event_name and event_name != "workflow_run":
+            return _fail(
+                "--event-path reads workflow_run events only "
+                f"(GITHUB_EVENT_NAME={event_name!r})"
+            )
+        try:
+            payload = load_event_file(args.event_path)
+            event = parse_workflow_run_event(
+                payload, event_name=event_name or "workflow_run"
+            )
+        except (GitHubEventError, GitHubAPIError) as exc:
+            return _fail(str(exc))
+        if not event.should_investigate:
+            if not args.quiet:
+                print(
+                    f"cairn: skipping workflow run {event.run_id}: {event.skip_reason}",
+                    file=sys.stderr,
+                )
+            return 0
+        if repository is not None and repository != event.repository:
+            return _fail(
+                f"--repository {repository!r} does not match event repository "
+                f"{event.repository!r}"
+            )
+        if run_id is not None and str(run_id).strip() != str(event.run_id):
+            return _fail(f"--run-id {run_id!r} does not match event run id {event.run_id}")
+        repository = event.repository
+        run_id = event.run_id
+    if not repository:
+        repository = os.environ.get("GITHUB_REPOSITORY", "").strip() or None
+    if not repository or run_id is None or str(run_id).strip() == "":
+        return _fail(
+            "github investigate requires --repository and --run-id "
+            "(or --event-path with a workflow_run payload)"
+        )
+    provider, error = _structured_provider(args, settings)
+    if error:
+        return _fail(error)
+    token = github_token_from_env()
+    if not args.quiet:
+        print(
+            f"cairn: collecting GitHub Actions evidence for {repository} run {run_id} ...",
+            file=sys.stderr,
+        )
+        if not token:
+            print(
+                "cairn: GITHUB_TOKEN/GH_TOKEN is not set; unauthenticated GitHub API "
+                "requests are rate-limited",
+                file=sys.stderr,
+            )
+    deterministic = bool(args.deterministic)
+    budget = None if deterministic else Budget(
+        max_steps=settings.max_steps, max_cost_usd=settings.max_cost_usd
+    )
+    try:
+        result = investigate_github(
+            repository,
+            run_id,
+            token=token,
+            provider=None if deterministic else provider,  # type: ignore[arg-type]
+            settings=settings,
+            budget=budget,
+            deterministic=deterministic,
+        )
+    except GitHubAPIError as exc:
+        return _fail(str(exc))
+    except Exception as exc:
+        return _fail(scrub_text(f"{type(exc).__name__}: {exc}")[0], code=1)
+    return _finish_investigation(result, args)
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    try:
+        raw = _read_input(
+            args.input or "-", MAX_INVESTIGATION_REPORT_BYTES, "investigation report"
+        )
+    except ValueError as exc:
+        return _fail(str(exc))
+    try:
+        report = InvestigationReport.model_validate_json(raw)
+    except ValueError as exc:
+        return _fail(f"report is not a valid InvestigationReport JSON: {exc}")
+    output_format = (args.format or "markdown").lower()
+    _configure_stdout_for_markdown()
+    text = report.to_json() + "\n" if output_format == "json" else report.to_markdown()
+    if args.output:
+        error = _write_output(args.output, text, "report")
+        if error:
+            return _fail(error)
+        if not args.quiet:
+            print(f"cairn: wrote {args.output}", file=sys.stderr)
+        return 0
+    sys.stdout.write(text)
+    return 0
+
+
+def _cmd_benchmark(args: argparse.Namespace) -> int:
+    from cairn.benchmark import run_benchmark_command
+
+    return run_benchmark_command(args)
+
+
+# --------------------------------------------------------------------------- #
 # parser
 # --------------------------------------------------------------------------- #
 
@@ -531,6 +751,123 @@ def _parser() -> argparse.ArgumentParser:
         help="write the successful tool outputs and supplied memory names",
     )
     d.set_defaults(func=_cmd_demo)
+
+    def add_investigation_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--repo",
+            help="repository root for read-only code tools (default CAIRN_REPO or .)",
+        )
+        p.add_argument("--fixture", help="telemetry JSON fixture for optional tools")
+        p.add_argument(
+            "--source-dir",
+            dest="source_dir",
+            help="directory of log/deploy/metric files for optional tools",
+        )
+        p.add_argument(
+            "--format", choices=("markdown", "json"), default="markdown",
+            help="report format printed to stdout (default: markdown)",
+        )
+        p.add_argument(
+            "--save-report", dest="save_report", default=None,
+            help="write the structured InvestigationReport JSON to this path",
+        )
+        p.add_argument(
+            "--quiet", action="store_true", help="suppress progress messages on stderr"
+        )
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument(
+            "--deterministic", action="store_true",
+            help="collect evidence and classify deterministically; no model is called",
+        )
+        mode.add_argument(
+            "--replay", default=None,
+            help="replay a recorded model cassette (no live model calls)",
+        )
+
+    inv = sub.add_parser(
+        "investigate",
+        help="investigate a local CI failure log and emit a structured report",
+    )
+    inv.add_argument("--failure", required=True, help="path to the failed job log")
+    add_investigation_options(inv)
+    inv.set_defaults(func=_cmd_investigate)
+
+    gh = sub.add_parser("github", help="GitHub Actions integration")
+    gh_sub = gh.add_subparsers(dest="github_command", required=True)
+    ghi = gh_sub.add_parser(
+        "investigate",
+        help="investigate a failed GitHub Actions workflow run via the REST API",
+    )
+    ghi.add_argument(
+        "--repository", default=None,
+        help="owner/repo (default: event payload or GITHUB_REPOSITORY)",
+    )
+    ghi.add_argument(
+        "--run-id", dest="run_id", default=None,
+        help="workflow run id (default: event payload)",
+    )
+    ghi.add_argument(
+        "--event-path", dest="event_path", default=None,
+        help=(
+            "path to a workflow_run event JSON (for example $GITHUB_EVENT_PATH); "
+            "only failed completions are investigated and other events are skipped"
+        ),
+    )
+    add_investigation_options(ghi)
+    ghi.set_defaults(func=_cmd_github_investigate)
+
+    rep = sub.add_parser(
+        "report",
+        help="render a structured InvestigationReport JSON as Markdown or JSON",
+    )
+    rep.add_argument(
+        "input", nargs="?", default="-",
+        help="InvestigationReport JSON path, or - for stdin (default: -)",
+    )
+    rep.add_argument(
+        "--format", choices=("markdown", "json"), default="markdown",
+        help="output format (default: markdown)",
+    )
+    rep.add_argument(
+        "--output", default=None,
+        help="write the rendered report to this file instead of stdout",
+    )
+    rep.add_argument(
+        "--quiet", action="store_true", help="suppress status messages on stderr"
+    )
+    rep.set_defaults(func=_cmd_report)
+
+    bm = sub.add_parser("benchmark", help="evaluation benchmark over labeled cases")
+    bm_sub = bm.add_subparsers(dest="benchmark_command", required=True)
+    bmr = bm_sub.add_parser("run", help="run the benchmark suite")
+    bmr.add_argument("--format", choices=("text", "json"), default="text")
+    bmr.add_argument(
+        "--output", default=None,
+        help="also write machine-readable JSON results to this path",
+    )
+    bmr.add_argument(
+        "--dataset", default=None,
+        help="path to a benchmark dataset JSON (default: the dataset bundled with Cairn)",
+    )
+    bmr.add_argument(
+        "--category", action="append", default=None,
+        help="limit to a failure category (repeatable)",
+    )
+    bmr.add_argument(
+        "--case", dest="case_ids", action="append", default=None,
+        help="limit to a case id (repeatable)",
+    )
+    bmr.add_argument(
+        "--live", action="store_true",
+        help=(
+            "opt-in live-model evaluation using the configured provider "
+            "(costs tokens and is not deterministic)"
+        ),
+    )
+    bmr.add_argument(
+        "--quiet", action="store_true", help="suppress progress messages on stderr"
+    )
+    bmr.set_defaults(func=_cmd_benchmark)
     return parser
 
 
@@ -538,6 +875,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(argv if argv is not None else sys.argv[1:])
     verbs = {
         "triage", "verify", "remember", "memory", "forget", "bench", "demo",
+        "investigate", "github", "report", "benchmark",
         "-h", "--help",
     }
     if not argv:

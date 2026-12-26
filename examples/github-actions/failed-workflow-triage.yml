@@ -3,8 +3,15 @@ name: Cairn CI failure triage
 # Example: investigate a failed GitHub Actions workflow with Cairn and print
 # the evidence-verified report in the workflow run summary.
 #
-# Cairn is NOT a GitHub App and makes no GitHub API calls. This workflow uses
-# the scoped GITHUB_TOKEN only to read the failed run's log with `gh`, then
+# This is the legacy offline/`gh` staging example built on `cairn triage`. For
+# the structured investigation with Cairn's GitHub Actions REST integration
+# (workflow_run event -> failed jobs/logs, commit diff, PRs and history via the
+# supported REST API), use `investigate-failed-run.yml` in this directory and
+# `cairn github investigate`. This file is kept unchanged for existing users.
+#
+# Cairn is NOT a GitHub App and this example makes no GitHub API calls from
+# Cairn itself; it uses the scoped GITHUB_TOKEN only to read the failed run's
+# log with `gh`, then
 # runs Cairn as a read-only CLI step over the checked-out repository and the
 # staged log directory. Copy this file into .github/workflows/ in the
 # repository whose CI you want to investigate and adjust names/paths.

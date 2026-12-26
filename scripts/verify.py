@@ -1,9 +1,9 @@
-"""Reproducible verification: lint, tests, generated UI data and the eval gate.
+"""Reproducible verification: lint, tests, generated UI data, evals and benchmark.
 
     python scripts/verify.py          # current interpreter / environment
     python scripts/verify.py --venv   # isolated temporary venv, editable install
 
-The four commands mirror the README "Verify the checkout" block. Tests run
+The five commands mirror the README "Verify the checkout" block. Tests run
 with pytest plugin autoload disabled so an ambient plugin cannot change
 collection, and CAIRN_* environment variables are cleared so a local shell
 configuration cannot alter the result.
@@ -30,6 +30,9 @@ def _clean_env() -> dict[str, str]:
             env.pop(key, None)
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    src = str(ROOT / "src")
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{src}{os.pathsep}{existing}" if existing else src
     return env
 
 
@@ -65,6 +68,7 @@ def _verify(python_exe: str, env: dict[str, str]) -> int:
         ("tests", [python_exe, "-m", "pytest", "-q"]),
         ("ui-data", [python_exe, "scripts/build_ui_data.py", "--check"]),
         ("evals", [python_exe, "evals/runner.py"]),
+        ("benchmark", [python_exe, "-m", "cairn.cli", "benchmark", "run", "--quiet"]),
     ]
     results = [_run(label, argv, env) for label, argv in commands]
     passed = sum(results)

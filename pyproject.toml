@@ -1,6 +1,6 @@
 [project]
 name = "cairn-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "AI-powered CI failure investigator for GitHub Actions: names the commit, file and symbol behind a failure, with quotes that prove it."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -52,6 +52,9 @@ packages = ["src/cairn"]
 "fixtures/ci/failed-workflow/logs.txt" = "cairn/_demo/source/logs.txt"
 "fixtures/memory/incident-2026-11-03-disk_full.md" = "cairn/_demo/memory/incident-2026-11-03-disk_full.md"
 "evals/cassettes/ci_test_failure.json" = "cairn/_demo/ci_test_failure.json"
+# The synthetic labeled benchmark dataset ships inside the wheel so
+# `cairn benchmark run` works from an installed package.
+"benchmarks/dataset.json" = "cairn/_benchmarks/dataset.json"
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -60,6 +63,7 @@ include = [
     "/evals",
     "/fixtures",
     "/incidents",
+    "/benchmarks",
     "/scripts",
     "/docs",
     "/README.md",
@@ -79,6 +83,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
 "fixtures/demo_repo/build.py" = ["E501"]
+"scripts/build_benchmark_dataset.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "evals"]

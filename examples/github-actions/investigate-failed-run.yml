@@ -1,0 +1,155 @@
+name: Cairn investigate failed workflow run
+
+# Copy-paste example: investigate a completed failed run of your "CI" workflow
+# with Cairn's GitHub Actions REST integration. Cairn fetches the failed run,
+# its failed job logs, the failed commit's diff, associated pull requests and
+# recent history through the supported REST API (GITHUB_TOKEN), then produces a
+# structured investigation report with verified observations separated from
+# hypotheses.
+#
+# Separate workflow vs. in-original-workflow:
+#   - This is a SEPARATE `workflow_run` workflow. It can only read the failed
+#     run; it cannot change, re-run or mask the original CI result. The original
+#     run keeps its own failure conclusion, and a failure in this investigation
+#     workflow is shown separately.
+#   - Do NOT add these steps to the CI workflow that produced the failure:
+#     investigating inside the failed job would either be skipped by `if` or
+#     would have to ignore the job's failed conclusion, and it would also run
+#     untrusted pull-request code with model secrets. Keep it separate.
+#
+# Requirements:
+#   - `workflows: ["CI"]` below must match the `name:` of the workflow whose
+#     failures you want investigated.
+#   - One model secret on the repository, e.g. ANTHROPIC_API_KEY with
+#     CAIRN_PROVIDER=anthropic (or CAIRN_API_KEY + CAIRN_BASE_URL +
+#     CAIRN_MODEL for an HTTPS OpenAI-compatible endpoint).
+#   - Python 3.11+ (available on ubuntu-latest).
+#   - Pin the pip source and actions to a trusted tag or commit SHA in
+#     production; tags are used here for readability.
+#
+# Security notes:
+#   - Permissions are read-only: `actions: read` (job logs and run metadata)
+#     and `contents: read` (commit, diff and history). No write permission is
+#     requested. `pull-requests: read` is not needed: associated pull requests
+#     are fetched from the commit-pulls endpoint with `contents: read`.
+#   - The workflow definition runs from the default branch, so a pull request
+#     cannot edit these steps before they run.
+#   - The checkout is the default branch, not untrusted PR head code.
+#   - GITHUB_TOKEN is passed only to Cairn's collector. Cairn scrubs tokens and
+#     secrets from logs before storing them, never puts the token or secrets in
+#     the model prompt, and never writes the token to reports, logs or
+#     artifacts. Fork pull requests do not receive repository secrets.
+#   - Logs and repository contents are treated as untrusted data (prompt
+#     injection text is neutralized in the evidence prompt). Cairn's tools are
+#     read-only and allowlisted; no arbitrary command execution is enabled.
+#   - The uploaded report contains scrubbed evidence excerpts; retention is
+#     kept short. A human still reviews the report; the root cause is never
+#     auto-established.
+#
+# Manual equivalent:
+#   cairn github investigate --repository owner/repo --run-id RUN_ID
+#   cairn github investigate --repository owner/repo --run-id RUN_ID --deterministic
+#
+# Note: `examples/github-actions/failed-workflow-triage.yml` is the older
+# offline/`gh` staging example built on `cairn triage`. This file is the
+# REST-based structured investigation example.
+
+on:
+  workflow_run:
+    workflows: ["CI"] # must match the `name:` of your CI workflow
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: cairn-investigate-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  investigate:
+    # Only failed completions are investigated; successful, skipped and
+    # cancelled runs are ignored. The original run's conclusion is untouched.
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the default branch (read-only analysis)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0 # history for read-only repository tools
+          persist-credentials: false # do not leave the token in git config
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Cairn
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "git+https://github.com/mahekmee/triage-agent.git"
+          cairn --help > /dev/null
+
+      - name: Investigate failed workflow run
+        id: cairn
+        env:
+          # Read-only token for Cairn's GitHub REST collector. It stays in this
+          # process environment and is never printed or sent to the model.
+          GITHUB_TOKEN: ${{ github.token }}
+          # Model provider (choose one; the other stays commented out):
+          CAIRN_PROVIDER: anthropic
+          CAIRN_MODEL: claude-sonnet-4-5
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # CAIRN_PROVIDER: openai-compatible
+          # CAIRN_BASE_URL: https://your-endpoint.example/v1
+          # CAIRN_MODEL: your-model
+          # CAIRN_API_KEY: ${{ secrets.CAIRN_API_KEY }}
+          CAIRN_MAX_STEPS: "12"
+          CAIRN_MAX_COST_USD: "0.50"
+        run: |
+          set -uo pipefail
+          mkdir -p cairn-out
+          status=0
+          # --event-path reads $GITHUB_EVENT_PATH and investigates exactly this
+          # workflow_run; other event types are skipped with exit code 0.
+          cairn github investigate \
+            --event-path "$GITHUB_EVENT_PATH" \
+            --repo . \
+            --format markdown \
+            --save-report cairn-out/investigation-report.json \
+            > cairn-out/investigation-report.md 2> cairn-out/investigation.log || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ -s cairn-out/investigation-report.md ]; then
+            {
+              echo "### Cairn investigation: workflow run ${{ github.event.workflow_run.id }}"
+              echo
+              cat cairn-out/investigation-report.md
+              echo
+              echo "> Original workflow run conclusion: \`${{ github.event.workflow_run.conclusion }}\` (unchanged)."
+              echo "> The report separates verified observations from hypotheses; no root cause is auto-established."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat cairn-out/investigation.log >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          cat cairn-out/investigation.log
+
+      - name: Upload investigation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cairn-investigation-${{ github.event.workflow_run.id }}
+          path: cairn-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Propagate investigation status
+        if: always() && steps.cairn.outputs.status != '' && steps.cairn.outputs.status != '0'
+        run: |
+          echo "Cairn investigation exited with status ${{ steps.cairn.outputs.status }}; see the job summary and artifact." >&2
+          exit 1

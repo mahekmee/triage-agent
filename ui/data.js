@@ -254,7 +254,7 @@ window.CAIRN_DATA = {
     "license": "MIT",
     "name": "Cairn",
     "package": "cairn-agent",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "showcase": {
     "case": "ci_test_failure",
