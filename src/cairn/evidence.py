@@ -239,7 +239,11 @@ class BlobStore:
         if not match:
             raise EvidenceError(f"malformed blob reference: {ref!r}")
         target = self.root / f"{match.group(1)}.txt"
-        if target.parent != self.root or target.resolve().parent != self.root:
+        if target.parent != self.root:
+            raise EvidenceError("blob path escapes the blob store")
+        if target.is_symlink():
+            raise EvidenceError(f"refusing to follow a symlink in the blob store: {target.name}")
+        if target.resolve().parent != self.root:
             raise EvidenceError("blob path escapes the blob store")
         return target
 
