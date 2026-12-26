@@ -633,7 +633,7 @@ def _default_steps(
         for record in failed_evidence
         if record.source_type in (
             "github_log", "local_log", "junit_report", "build_log",
-            "container_build_log", "github_run",
+            "container_build_log", "sarif_report", "github_run",
         )
     ]
     if classification.category == "unknown" or not classification.evidence_ids:

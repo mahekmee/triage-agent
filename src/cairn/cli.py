@@ -12,6 +12,7 @@
     cairn investigate --repo . --failure ./fixtures/failure.log
     cairn investigate --repo . --junit ./reports/junit.xml --deterministic
     cairn investigate --repo . --build-log ./build.log --container-log ./docker-build.log
+    cairn investigate --repo . --sarif ./reports/lint.sarif --junit ./reports/junit.xml
     cairn github investigate --repository owner/repo --run-id RUN_ID
     cairn github investigate --event-path "$GITHUB_EVENT_PATH"
     cairn report report.json --format markdown
@@ -522,9 +523,11 @@ def _cmd_investigate(args: argparse.Namespace) -> int:
     junit_args = list(getattr(args, "junit", None) or [])
     build_args = list(getattr(args, "build_log", None) or [])
     container_args = list(getattr(args, "container_log", None) or [])
-    if not args.failure and not (junit_args or build_args or container_args):
+    sarif_args = list(getattr(args, "sarif", None) or [])
+    if not args.failure and not (junit_args or build_args or container_args or sarif_args):
         return _fail(
-            "investigate requires --failure and/or --junit, or --build-log / --container-log"
+            "investigate requires --failure and/or --junit, or --build-log / "
+            "--container-log / --sarif"
         )
     provider, error = _structured_provider(args, settings)
     if error:
@@ -534,6 +537,7 @@ def _cmd_investigate(args: argparse.Namespace) -> int:
     junit_paths = [Path(raw).expanduser() for raw in junit_args]
     build_paths = [Path(raw).expanduser() for raw in build_args]
     container_paths = [Path(raw).expanduser() for raw in container_args]
+    sarif_paths = [Path(raw).expanduser() for raw in sarif_args]
     deterministic = bool(args.deterministic)
     if not args.quiet:
         if failure_path is not None:
@@ -556,6 +560,11 @@ def _cmd_investigate(args: argparse.Namespace) -> int:
                 f"cairn: collecting local container build log {container_path} in {repo_root} ...",
                 file=sys.stderr,
             )
+        for sarif_path in sarif_paths:
+            print(
+                f"cairn: collecting local SARIF report {sarif_path} in {repo_root} ...",
+                file=sys.stderr,
+            )
     budget = None if deterministic else Budget(
         max_steps=settings.max_steps, max_cost_usd=settings.max_cost_usd
     )
@@ -566,6 +575,7 @@ def _cmd_investigate(args: argparse.Namespace) -> int:
             junit_paths=junit_paths,
             build_log_paths=build_paths,
             container_log_paths=container_paths,
+            sarif_paths=sarif_paths,
             provider=None if deterministic else provider,  # type: ignore[arg-type]
             settings=settings,
             budget=budget,
@@ -842,6 +852,13 @@ def _parser() -> argparse.ArgumentParser:
         help=(
             "path to a container build log such as Docker/BuildKit or Podman "
             "(repeatable)"
+        ),
+    )
+    inv.add_argument(
+        "--sarif", action="append", default=[], metavar="PATH",
+        help=(
+            "path to a SARIF static-analysis report (repeatable; tool name, rule, "
+            "file, line and bounded findings are extracted)"
         ),
     )
     add_investigation_options(inv)

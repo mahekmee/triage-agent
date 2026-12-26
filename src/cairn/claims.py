@@ -33,7 +33,14 @@ TemporalCorrelation = Literal["before_failure", "after_failure", "unknown", "not
 
 USABLE_STATUSES = frozenset({"ok", "truncated"})
 FAILURE_SOURCES = frozenset(
-    {"github_log", "local_log", "junit_report", "build_log", "container_build_log"}
+    {
+        "github_log",
+        "local_log",
+        "junit_report",
+        "build_log",
+        "container_build_log",
+        "sarif_report",
+    }
 )
 CHANGE_SOURCES = frozenset(
     {"github_diff", "github_commit", "github_history", "github_pr", "git_history", "git_diff"}
@@ -52,6 +59,7 @@ SOURCE_RELIABILITY: dict[str, SourceReliability] = {
     "junit_report": "high",
     "build_log": "high",
     "container_build_log": "high",
+    "sarif_report": "high",
     "git_history": "high",
     "git_diff": "high",
     "tool": "medium",

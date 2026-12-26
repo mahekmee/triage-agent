@@ -1,11 +1,11 @@
 # Cairn
 
-> **Cairn is an AI-powered CI failure investigator for developers and platform engineers using GitHub Actions.** When a workflow fails, Cairn collects job logs, failed-run metadata, commit diffs and recent history through the GitHub REST API (or local failure logs, JUnit XML reports, build-tool logs and container build logs), normalizes them into immutable evidence, classifies the failure deterministically, and uses an optional model to propose claims and hypotheses that are then verified deterministically against the evidence. It reports what failed, what is verified, what is only a hypothesis, and what remains unknown.
+> **Cairn is an AI-powered CI failure investigator for developers and platform engineers using GitHub Actions.** When a workflow fails, Cairn collects job logs, failed-run metadata, commit diffs and recent history through the GitHub REST API (or local failure logs, JUnit XML reports, build-tool logs, container build logs and SARIF static-analysis reports), normalizes them into immutable evidence, classifies the failure deterministically, and uses an optional model to propose claims and hypotheses that are then verified deterministically against the evidence. It reports what failed, what is verified, what is only a hypothesis, and what remains unknown.
 
 [![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-422-brightgreen)
+![Tests](https://img.shields.io/badge/tests-462-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-4%2F4-success)
 
 > **Core invariant:** no claim without evidence, no memory without a grounded report, no causal claim without a change. A valid quote or a real commit is never treated as proof of causation.
@@ -14,7 +14,7 @@ Cairn is a small, dependency-light, read-only harness (runtime dependency: `pyda
 
 ## What is Cairn?
 
-Cairn is a read-only CLI for investigating failed GitHub Actions workflow runs (or local CI inputs: failure logs, JUnit XML reports, build-tool logs and container build logs) with evidence you can audit.
+Cairn is a read-only CLI for investigating failed GitHub Actions workflow runs (or local CI inputs: failure logs, JUnit XML reports, build-tool logs, container build logs and SARIF static-analysis reports) with evidence you can audit.
 
 | Question | Answer |
 |---|---|
@@ -24,7 +24,7 @@ Cairn is a read-only CLI for investigating failed GitHub Actions workflow runs (
 
 There are two paths through the codebase, and both remain supported:
 
-- **Structured investigation (new in 0.3.0):** `cairn github investigate` pulls a failed run from the GitHub Actions REST API, and `cairn investigate` works from local inputs: a failure log (`--failure`), one or more JUnit XML test reports (`--junit`), build-tool logs (`--build-log`: Maven, Gradle, npm, yarn, Cargo, MSBuild, Go, Make, CMake, pip, Python, webpack) and container build logs (`--container-log`: Docker/BuildKit, Podman). Both collect immutable evidence, classify the failure with a deterministic rule table, optionally run a model for claims and hypotheses, verify those claims deterministically, and emit a stable JSON/Markdown `InvestigationReport` (schema `1.0`).
+- **Structured investigation (new in 0.3.0):** `cairn github investigate` pulls a failed run from the GitHub Actions REST API, and `cairn investigate` works from local inputs: a failure log (`--failure`), one or more JUnit XML test reports (`--junit`), build-tool logs (`--build-log`: Maven, Gradle, npm, yarn, Cargo, MSBuild, Go, Make, CMake, pip, Python, webpack), container build logs (`--container-log`: Docker/BuildKit, Podman) and SARIF static-analysis reports (`--sarif`: SARIF 2.0.0/2.1.0 JSON with tool, rule, file/line and bounded findings). Both collect immutable evidence, classify the failure with a deterministic rule table, optionally run a model for claims and hypotheses, verify those claims deterministically, and emit a stable JSON/Markdown `InvestigationReport` (schema `1.0`).
 - **Grounded triage (0.2.0):** `cairn triage` / `cairn demo` / `cairn verify` / `cairn remember` keep the original agent loop, transcript grounding verifier and approval-gated incident memory.
 
 Cairn is not a GitHub App, hosted service, database or auto-fixer. It needs no account or backend.
@@ -35,9 +35,9 @@ A failed GitHub Actions run is spread across a job log, step timings, the commit
 
 Cairn addresses that directly:
 
-1. **Deterministic collection.** `github_actions.py` fetches the run, failed jobs, failed job logs, the head commit diff, associated pull requests and recent history through documented GitHub REST endpoints. Local failure logs and JUnit XML reports (`local_inputs.py`) plus build-tool and container build logs (`build_inputs.py`) are bounded, scrubbed and read through the same normalizer into `local_log`, `junit_report`, `build_log` and `container_build_log` evidence. Missing or expired logs, permission and rate-limit errors, oversized responses, malformed JUnit XML, rejected DTD/entity declarations, unrecognized build output and oversized build logs are recorded as evidence with a non-`ok` collection status and as collection issues instead of being hidden.
+1. **Deterministic collection.** `github_actions.py` fetches the run, failed jobs, failed job logs, the head commit diff, associated pull requests and recent history through documented GitHub REST endpoints. Local failure logs and JUnit XML reports (`local_inputs.py`), build-tool and container build logs (`build_inputs.py`), and SARIF static-analysis reports (`sarif_inputs.py`) are bounded, scrubbed and read through the same normalizer into `local_log`, `junit_report`, `build_log`, `container_build_log` and `sarif_report` evidence. Missing or expired logs, permission and rate-limit errors, oversized responses, malformed JUnit XML, rejected DTD/entity declarations, unrecognized build output, oversized build logs, malformed or unsupported SARIF JSON, non-finite numbers and oversized SARIF reports are recorded as evidence with a non-`ok` collection status and as collection issues instead of being hidden.
 2. **Normalized, immutable evidence.** Every item has a unique `ev_<12 hex>` ID derived from its source and content hash, source type and identifier, timestamp, repository, commit SHA, file path, content or `blob://<sha256>` reference, content hash, collection status and provenance. Records freeze after collection. When a content-addressed `BlobStore` is configured through the Python API, large payloads are stored once and referenced by hash; otherwise the CLI keeps a bounded inline preview and marks it `truncated`.
-3. **Deterministic classification.** A transparent rule table labels the failure as `dependency`, `test`, `type_check`, `build`, `docker_environment`, `deployment_config` or `unknown`, listing matched signals and basis evidence IDs. `unknown` is a first-class answer.
+3. **Deterministic classification.** A transparent rule table labels the failure as `dependency`, `test`, `type_check`, `build`, `docker_environment`, `deployment_config`, `static_analysis` or `unknown`, listing matched signals and basis evidence IDs. `unknown` is a first-class answer.
 4. **LLM-assisted, deterministic verification.** With a configured model, the model proposes claims, hypotheses, alternatives and next steps using only catalog evidence IDs. A model cannot supply a verification status. Deterministic code then checks evidence validity, source reliability, temporal ordering and causal support. Causal claims are never `verified`; at best they are `partially_supported` with `correlated_only` support and confidence capped at `0.55`. A cited change timestamped after the failure contradicts the claim.
 5. **Honest report.** The report always sets `summary.established_root_cause` to `null` and `root_cause_established` to `false`, keeps hypotheses labelled as hypotheses, lists missing information and separates verified observations from speculation. If no usable failure log or no supported claim exists, the status is `inconclusive`.
 
@@ -62,6 +62,13 @@ Build-tool logs (`--build-log`) and container build logs (`--container-log`) are
 cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log --deterministic
 cairn investigate --repo . --container-log fixtures/ci/build-inputs/container.log --deterministic
 cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log --container-log fixtures/ci/build-inputs/container.log --deterministic
+```
+
+SARIF static-analysis reports (`--sarif`) are repeatable and may be combined with the other inputs. The parser accepts SARIF JSON versions 2.0.0 and 2.1.0, extracts the tool, schema version, run/results counts and up to 20 bounded findings (level, rule, message, file/line/column), scrubs every rendered string before storage, and records caps, malformed JSON or unsupported structures as explicit issues. The synthetic Ruff fixture classifies as `static_analysis`:
+
+```bash
+cairn investigate --repo . --sarif fixtures/ci/sarif-report/report.sarif --deterministic
+cairn investigate --repo . --junit fixtures/ci/failed-workflow/junit.xml --sarif fixtures/ci/sarif-report/report.sarif --deterministic
 ```
 
 ```markdown
@@ -169,6 +176,7 @@ cairn investigate --repo . --failure ./failure.log --deterministic
 cairn investigate --repo . --junit fixtures/ci/failed-workflow/junit.xml --deterministic
 cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log --deterministic
 cairn investigate --repo . --container-log fixtures/ci/build-inputs/container.log --deterministic
+cairn investigate --repo . --sarif fixtures/ci/sarif-report/report.sarif --deterministic
 cairn benchmark run                                         # 66-case synthetic baseline
 ```
 
@@ -285,7 +293,8 @@ Blacksmith, WarpBuild and other GitHub Actions-compatible runners work only thro
 
 ```text
 cairn investigate [--failure PATH] [--junit PATH ...]
-                  [--build-log PATH ...] [--container-log PATH ...] [--repo PATH]
+                  [--build-log PATH ...] [--container-log PATH ...] [--sarif PATH ...]
+                  [--repo PATH]
                   [--fixture PATH | --source-dir PATH]
                   [--format markdown|json] [--save-report PATH] [--quiet]
                   [--deterministic | --replay PATH]
@@ -310,7 +319,7 @@ cairn forget <INC-NNN> [--memory-dir PATH]
 cairn bench
 ```
 
-- **`cairn investigate`** reads local CI inputs — a bounded failure log (`--failure`), one or more JUnit XML reports (`--junit`), build-tool logs (`--build-log`) and container build logs (`--container-log`), each repeatable and any combination accepted with at least one required — optionally adds telemetry (`--fixture`/`--source-dir`) and read-only repository tools (`--repo`), collects immutable evidence, classifies it, and emits the structured report. Missing, unreadable, oversized or malformed JUnit reports become non-`ok` `junit_report` evidence plus collection issues; DTD and entity declarations are rejected and the XML is parsed with the standard library only. Build-tool and container logs are scrubbed before parsing, bounded in bytes, line length, diagnostic count and failed-step length, and become `build_log`/`container_build_log` evidence naming the detected tool (Maven, Gradle, Cargo, npm, yarn, MSBuild, Go, Make, CMake, pip, Python, webpack; BuildKit, Docker, Podman) plus matched error lines, or a bounded tail with `fallback=tail` when no error line is recognized; missing, non-file, unreadable or oversized logs become non-`ok` evidence plus collection issues. Without `--deterministic` or `--replay`, it uses the configured model provider.
+- **`cairn investigate`** reads local CI inputs — a bounded failure log (`--failure`), one or more JUnit XML reports (`--junit`), build-tool logs (`--build-log`), container build logs (`--container-log`) and SARIF static-analysis reports (`--sarif`), each repeatable and any combination accepted with at least one required — optionally adds telemetry (`--fixture`/`--source-dir`) and read-only repository tools (`--repo`), collects immutable evidence, classifies it, and emits the structured report. Missing, unreadable, oversized or malformed JUnit reports become non-`ok` `junit_report` evidence plus collection issues; DTD and entity declarations are rejected and the XML is parsed with the standard library only. Build-tool and container logs are scrubbed before parsing, bounded in bytes, line length, diagnostic count and failed-step length, and become `build_log`/`container_build_log` evidence naming the detected tool (Maven, Gradle, Cargo, npm, yarn, MSBuild, Go, Make, CMake, pip, Python, webpack; BuildKit, Docker, Podman) plus matched error lines, or a bounded tail with `fallback=tail` when no error line is recognized; missing, non-file, unreadable or oversized logs become non-`ok` evidence plus collection issues. SARIF reports are parsed as untrusted JSON with the standard library only: versions 2.0.0/2.1.0 are accepted, bytes (2 MiB), runs (10), retained findings (20), rules (200), tool/rule/message/location/text lengths and timestamps are bounded, `NaN`/`Infinity` are rejected, and every rendered string is scrubbed; results become `sarif_report` evidence with tool, schema version and finding locations, classifiable as `static_analysis` or `type_check`, while missing, non-file, unreadable, oversized, malformed or unsupported reports become non-`ok` evidence plus collection issues. Without `--deterministic` or `--replay`, it uses the configured model provider.
 - **`cairn github investigate`** collects from the GitHub Actions REST API, then runs the same structured path. It requires a token from `GITHUB_TOKEN`/`GH_TOKEN` (unauthenticated use is announced on stderr and is subject to GitHub's low anonymous limits).
 - **`cairn report`** renders a saved `InvestigationReport` JSON as Markdown or canonical JSON without re-investigating; input may be `-` for stdin.
 - **`cairn benchmark run`** runs the 66-case synthetic benchmark. `--format json --output results.json` writes machine-readable metrics; `--category` and `--case` filter; `--live` opts into live-model evaluation (needs a configured provider and costs tokens).
@@ -378,7 +387,7 @@ Cairn verifies in two different ways, and neither proves causation on its own.
 - **Network only when you ask.** `cairn github investigate` talks only to the configured GitHub REST origin (`https://api.github.com` by default). A live model run sends the task, fixed instructions, bounded scrubbed evidence snippets and tool results to the endpoint you configure. If data must not leave your network, use a local OpenAI-compatible endpoint. See [`docs/DATA.md`](docs/DATA.md) for exactly what leaves the machine.
 - **Untrusted input and prompt injection.** Logs, diffs, repository files and PR metadata are attacker-controllable. Evidence is included in explicit `<untrusted_evidence>` blocks with an instruction never to follow instructions found inside it; values are scrubbed and bounded. The model cannot run arbitrary commands: tools are read-only, deny-by-default allowlisted and `run_cmd` is off unless explicitly enabled. Incident memory writes require approval. These controls reduce blast radius, not eliminate prompt-injection risk; keep a human review step.
 - **Secrets.** API keys and tokens are read from environment variables only. `GITHUB_TOKEN`/`GH_TOKEN` goes only in an `Authorization` header to the GitHub API origin; redirects are limited to three, must be HTTPS (or loopback HTTP for tests), and drop `Authorization` on host change. GitHub tokens, cloud keys, private keys, bearer headers, password/token assignments and URL credentials are scrubbed from logs and evidence before storage, reporting or model context. Tokens are never logged or written to reports or artifacts. Cowork artifact retention is kept short in the example (7 days).
-- **Bounds and path safety.** JSON/log responses, JUnit XML bytes, test-case counts and retained failing details, build/container log bytes (2 MiB), line length (400 chars), retained diagnostics (20) and failed-step length (300 chars), evidence sizes, catalog size, number of jobs/logs/files/commits/PRs and API requests are capped; timeouts apply; local paths reject `..`, absolute escapes, NUL and symlinks; git helpers run with a scrubbed environment and literal pathspecs.
+- **Bounds and path safety.** JSON/log responses, JUnit XML bytes, test-case counts and retained failing details, build/container log bytes (2 MiB), line length (400 chars), retained diagnostics (20) and failed-step length (300 chars), SARIF report bytes (2 MiB), runs (10), retained findings (20), rules (200), tool/rule/message/location lengths and timestamps, evidence sizes, catalog size, number of jobs/logs/files/commits/PRs and API requests are capped; timeouts apply; local paths reject `..`, absolute escapes, NUL and symlinks; git helpers run with a scrubbed environment and literal pathspecs.
 - **Fork and PR safety.** The REST example runs from the default branch on `workflow_run`, checks out the default branch with `persist-credentials: false`, requests read-only permissions and never checks out PR head code. Fork pull requests do not receive repository secrets by default.
 - **Scrubbed reports may still be sensitive.** Logs, diffs and evidence excerpts can contain internal paths or data even after secret scrubbing. Review artifacts before sharing. Report vulnerabilities privately per [`SECURITY.md`](SECURITY.md).
 
@@ -387,7 +396,7 @@ Cairn verifies in two different ways, and neither proves causation on its own.
 - **Live paths are not validated in this repository's CI.** Tests use mocked and synthetic GitHub transports and scripted cassettes for speed and determinism. No live GitHub credential or live model is used in the test suite. Validate against your own runs before relying on it operationally. Live GitHub API behavior and live-model quality are unmeasured.
 - **No established root cause.** The structured path deliberately never marks a root cause as established. Causal claims cap at `partially_supported`/`correlated_only`; a real commit that merely correlates with a failure is not proven to have caused it. `--deterministic` always reports `inconclusive` with no hypotheses.
 - **Evidence gaps stay visible.** Expired or missing Actions logs, insufficient permissions, rate limits or API errors produce non-`ok` evidence and `inconclusive`/abstention results rather than guesses. GitHub log retention, private-repository log access and org policies can remove evidence before Cairn runs.
-- **Classification is a rule table.** It only covers dependency, test, type-check, build, Docker/environment and deployment/configuration signatures; other failures become `unknown`. Rule confidence is not a probability of root cause.
+- **Classification is a rule table.** It only covers dependency, test, type-check, build, Docker/environment, deployment/configuration and static-analysis signatures; other failures become `unknown`. Rule confidence is not a probability of root cause. SARIF input accepts JSON versions 2.0.0 and 2.1.0 only and summarizes bounded findings; it is not a full SARIF viewer.
 - **Model quality varies.** AI-assisted claims and hypotheses depend on the configured model; nothing here guarantees that a model will propose the right hypothesis or any hypothesis.
 - **Synthetic benchmark, not accuracy proof.** The 66 cases are generated synthetic fixtures served through an in-memory transport, not real repositories. Baseline numbers measure collection, classification, relevance, localization and abstention only; live-mode accuracy is not reported unless you run `--live` yourself.
 - **Read-only and single-run.** No remediation, patches, PRs, comments, auto-reruns, multi-run correlation or cross-service evidence. `run_cmd` is disabled by default. No hosted service, Slack/Datadog/Grafana/OpenTelemetry integration, or team memory beyond local Markdown notes.
@@ -426,7 +435,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for change rules, [`ROADMAP.md`](ROADMA
 
 ## Roadmap
 
-- **Now:** structured GitHub Actions REST investigation, normalized immutable evidence (including JUnit XML test reports, build-tool logs and container build logs), deterministic classification and claim verification, stable JSON/Markdown reports, 66-case synthetic benchmark, GitHub Actions examples, legacy grounded triage/demo/memory.
+- **Now:** structured GitHub Actions REST investigation, normalized immutable evidence (including JUnit XML test reports, build-tool logs, container build logs and SARIF static-analysis reports), deterministic classification and claim verification, stable JSON/Markdown reports, 66-case synthetic benchmark, GitHub Actions examples, legacy grounded triage/demo/memory.
 - **Next:** see [`ROADMAP.md`](ROADMAP.md) — more real-world CI failure patterns and evaluation, optional comments/SARIF renderers, richer git structural checks, cross-platform polish.
 - **Not planned:** applying fixes, hosted service, telemetry upload, autonomous remediation, or claiming accuracy from tiny scripted datasets or unverified live runs.
 

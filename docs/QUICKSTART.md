@@ -70,9 +70,9 @@ If `--repo` points at a directory that already contains files, `cairn demo` refu
 
 Prefer Python? From a clone, run the same demo with `python scripts/demo.py` (it accepts the same flags).
 
-### Structured investigation from local inputs (failure log, JUnit XML, build and container logs)
+### Structured investigation from local inputs (failure log, JUnit XML, build/container logs and SARIF)
 
-The 0.3.0 path emits a stable `InvestigationReport` (schema `1.0`) and works from a plain failure log, JUnit XML test reports, build-tool logs and container build logs with no model or network:
+The 0.3.0 path emits a stable `InvestigationReport` (schema `1.0`) and works from a plain failure log, JUnit XML test reports, build-tool logs, container build logs and SARIF static-analysis reports with no model or network:
 
 ```bash
 cairn investigate --repo . --failure fixtures/ci/failed-workflow/logs.txt --deterministic
@@ -83,12 +83,15 @@ cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log --dete
 cairn investigate --repo . --container-log fixtures/ci/build-inputs/container.log --deterministic
 cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log \
   --container-log fixtures/ci/build-inputs/container.log --deterministic
+cairn investigate --repo . --sarif fixtures/ci/sarif-report/report.sarif --deterministic
+cairn investigate --repo . --junit fixtures/ci/failed-workflow/junit.xml \
+  --sarif fixtures/ci/sarif-report/report.sarif --deterministic
 cairn investigate --repo . --failure ./failure.log --deterministic --format json --save-report report.json --quiet
 cairn report report.json --format markdown
 cairn benchmark run
 ```
 
-`--junit`, `--build-log` and `--container-log` are repeatable and may be used with or without `--failure` and with each other; at least one of the four inputs is required. JUnit reports are parsed with the standard library only: bytes, test-case counts and retained failing details are bounded, DTD/entity declarations are rejected, missing/malformed/oversized reports become non-`ok` `junit_report` evidence plus collection issues, and contents are scrubbed before storage or prompting. Build-tool logs (`--build-log`: Maven, Gradle, Cargo, npm, yarn, MSBuild, Go, Make, CMake, pip, Python, webpack) and container build logs (`--container-log`: BuildKit, Docker, Podman) are scrubbed before parsing and capped in bytes (2 MiB), line length, retained diagnostics and failed-step length; each becomes one deterministic `build_log` or `container_build_log` summary naming the detected tool, matched error lines and (for containers) the failed build step, with a bounded tail fallback when no error line is recognized and explicit non-`ok` evidence plus collection issues for missing, non-file, unreadable or oversized inputs. `--deterministic` collects evidence and runs the deterministic rule-table classification; no model is called, so the report is `inconclusive` by design and says so. Without `--deterministic` (or `--replay CASSETTE`), a configured provider proposes claims and hypotheses from catalog evidence IDs and deterministic verification decides their status. `cairn benchmark run` evaluates the bundled 66-case synthetic dataset offline; see [EVALUATION.md](EVALUATION.md).
+`--junit`, `--build-log`, `--container-log` and `--sarif` are repeatable and may be used with or without `--failure` and with each other; at least one of the five inputs is required. JUnit reports are parsed with the standard library only: bytes, test-case counts and retained failing details are bounded, DTD/entity declarations are rejected, missing/malformed/oversized reports become non-`ok` `junit_report` evidence plus collection issues, and contents are scrubbed before storage or prompting. Build-tool logs (`--build-log`: Maven, Gradle, Cargo, npm, yarn, MSBuild, Go, Make, CMake, pip, Python, webpack) and container build logs (`--container-log`: BuildKit, Docker, Podman) are scrubbed before parsing and capped in bytes (2 MiB), line length, retained diagnostics and failed-step length; each becomes one deterministic `build_log` or `container_build_log` summary naming the detected tool, matched error lines and (for containers) the failed build step, with a bounded tail fallback when no error line is recognized and explicit non-`ok` evidence plus collection issues for missing, non-file, unreadable or oversized inputs. SARIF reports (`--sarif`) are parsed as untrusted JSON with the standard library only: versions 2.0.0/2.1.0 are accepted, bytes (2 MiB), runs (10), retained findings (20), rules (200), tool/rule/message/location lengths and timestamps are bounded, `NaN`/`Infinity` are rejected, every rendered string is scrubbed, and the summary names tool, version, result counts and findings (level, rule, message, file/line/column); `sarif_report` evidence is a high-reliability failure source for `static_analysis` and `type_check` classification, and missing, non-file, invalid-path, unreadable, oversized, malformed or unsupported reports become non-`ok` evidence plus collection issues. `--deterministic` collects evidence and runs the deterministic rule-table classification; no model is called, so the report is `inconclusive` by design and says so. Without `--deterministic` (or `--replay CASSETTE`), a configured provider proposes claims and hypotheses from catalog evidence IDs and deterministic verification decides their status. `cairn benchmark run` evaluates the bundled 66-case synthetic dataset offline; see [EVALUATION.md](EVALUATION.md).
 
 ## 3. Re-verify the saved report offline
 

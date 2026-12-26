@@ -22,6 +22,7 @@ from cairn.build_inputs import (
 from cairn.codeintel import GitError
 from cairn.evidence import BlobStore, EvidenceCatalog
 from cairn.local_inputs import MAX_JUNIT_BYTES, collect_junit_reports
+from cairn.sarif_inputs import MAX_SARIF_BYTES, collect_sarif_reports
 from cairn.scrubbing import scrub_text
 
 MAX_LOCAL_LOG_BYTES = 2 * 1024 * 1024
@@ -91,6 +92,7 @@ def local_task(
     junit_names: Sequence[str] = (),
     build_names: Sequence[str] = (),
     container_names: Sequence[str] = (),
+    sarif_names: Sequence[str] = (),
 ) -> str:
     parts: list[str] = []
     if failure_name is not None:
@@ -104,6 +106,9 @@ def local_task(
     if container_names:
         rendered = ", ".join(f"`{name}`" for name in container_names)
         parts.append(f"container build log(s) {rendered}")
+    if sarif_names:
+        rendered = ", ".join(f"`{name}`" for name in sarif_names)
+        parts.append(f"SARIF report(s) {rendered}")
     subject = parts[0] if len(parts) <= 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
     if not subject:
         subject = "Local CI inputs"
@@ -121,13 +126,15 @@ def collect_local_failure(
     junit_paths: Sequence[Path | str] = (),
     build_log_paths: Sequence[Path | str] = (),
     container_log_paths: Sequence[Path | str] = (),
+    sarif_paths: Sequence[Path | str] = (),
     catalog: EvidenceCatalog | None = None,
     blob_store: BlobStore | None = None,
     max_log_bytes: int = MAX_LOCAL_LOG_BYTES,
     max_junit_bytes: int = MAX_JUNIT_BYTES,
     max_build_bytes: int = MAX_BUILD_LOG_BYTES,
+    max_sarif_bytes: int = MAX_SARIF_BYTES,
 ) -> CollectionResult:
-    """Collect local logs/JUnit XML plus read-only git evidence."""
+    """Collect local CI inputs (logs, JUnit, build/container logs, SARIF) and git."""
     root = Path(repo_root).expanduser()
     if not root.exists() or not root.is_dir():
         raise CollectionError(f"repository path is not a directory: {root}")
@@ -135,10 +142,13 @@ def collect_local_failure(
     junit_list = list(junit_paths)
     build_list = list(build_log_paths)
     container_list = list(container_log_paths)
-    if failure_path is None and not (junit_list or build_list or container_list):
+    sarif_list = list(sarif_paths)
+    if failure_path is None and not (
+        junit_list or build_list or container_list or sarif_list
+    ):
         raise CollectionError(
             "at least one local input is required: a failure log, JUnit XML report, "
-            "build log, or container build log"
+            "build log, container build log, or SARIF report"
         )
     failure: Path | None = None
     if failure_path is not None:
@@ -205,6 +215,14 @@ def collect_local_failure(
     )
     issues.extend(container_issues)
 
+    sarif_records, sarif_issues = collect_sarif_reports(
+        catalog,
+        sarif_list,
+        repository=root.name,
+        max_bytes=max_sarif_bytes,
+    )
+    issues.extend(sarif_issues)
+
     # Recent git history is collected deterministically if the directory is a repo.
     try:
         history = codeintel.recent_changes(root, limit=10)
@@ -232,10 +250,14 @@ def collect_local_failure(
     container_names = [
         Path(raw).name for raw in container_list if isinstance(raw, (str, Path)) and str(raw)
     ]
+    sarif_names = [
+        Path(raw).name for raw in sarif_list if isinstance(raw, (str, Path)) and str(raw)
+    ]
     refs: dict[str, Any] = {
         "junit_evidence_ids": [r.evidence_id for r in junit_records],
         "build_evidence_ids": [r.evidence_id for r in build_records],
         "container_evidence_ids": [r.evidence_id for r in container_records],
+        "sarif_evidence_ids": [r.evidence_id for r in sarif_records],
     }
     if log_record is not None:
         refs["failure_evidence_id"] = log_record.evidence_id
@@ -248,6 +270,7 @@ def collect_local_failure(
             junit_names,
             build_names,
             container_names,
+            sarif_names,
         ),
         repository=root.name,
         collection_issues=tuple(issues),

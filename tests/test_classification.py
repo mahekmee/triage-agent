@@ -46,6 +46,15 @@ SAMPLES: dict[str, str] = {
         "error: unable to recognize \"deploy.yaml\": Missing required secret DATABASE_URL\n"
         "Error: release upgrade failed\n"
     ),
+    "static_analysis": (
+        "SARIF report: report.sarif\n"
+        "tool: Ruff 0.8.4\n"
+        "schema version: 2.1.0\n"
+        "runs: 1\n"
+        "results: 2, errors: 1, warnings: 1, notes: 0, none: 0\n"
+        "1. [warning] F401 at src/app.py:3:1\n"
+        "2. [error] F821 at src/app.py:12:5\n"
+    ),
 }
 
 EXPECTED: dict[str, str] = {
@@ -59,6 +68,7 @@ EXPECTED: dict[str, str] = {
     "build_java": "build",
     "docker_environment": "docker_environment",
     "deployment_config": "deployment_config",
+    "static_analysis": "static_analysis",
 }
 
 

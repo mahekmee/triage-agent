@@ -742,21 +742,24 @@ def investigate_local(
     junit_paths: Sequence[Path | str] = (),
     build_log_paths: Sequence[Path | str] = (),
     container_log_paths: Sequence[Path | str] = (),
+    sarif_paths: Sequence[Path | str] = (),
     provider: Provider | None = None,
     settings: Settings | None = None,
     budget: Budget | None = None,
     max_log_bytes: int | None = None,
     max_junit_bytes: int | None = None,
     max_build_bytes: int | None = None,
+    max_sarif_bytes: int | None = None,
     blob_store_dir: Path | str | None = None,
     transcript_mode: TranscriptMode | None = None,
     deterministic: bool = False,
 ) -> InvestigationResult:
     """Collect local CI inputs plus git history and investigate.
 
-    Accepts a failure log and/or JUnit XML, build-tool and container build
-    logs. With ``deterministic=True`` no model is invoked: collection and the
-    deterministic failure classification are returned as a baseline report.
+    Accepts a failure log and/or JUnit XML, build-tool, container build and
+    SARIF static-analysis reports. With ``deterministic=True`` no model is
+    invoked: collection and the deterministic failure classification are
+    returned as a baseline report.
     """
     from cairn.evidence import BlobStore
 
@@ -768,6 +771,7 @@ def investigate_local(
         "junit_paths": tuple(junit_paths),
         "build_log_paths": tuple(build_log_paths),
         "container_log_paths": tuple(container_log_paths),
+        "sarif_paths": tuple(sarif_paths),
         "blob_store": blob_store,
     }
     if max_log_bytes is not None:
@@ -776,6 +780,8 @@ def investigate_local(
         kwargs["max_junit_bytes"] = max_junit_bytes
     if max_build_bytes is not None:
         kwargs["max_build_bytes"] = max_build_bytes
+    if max_sarif_bytes is not None:
+        kwargs["max_sarif_bytes"] = max_sarif_bytes
     collection = collect_local_failure(root, failure_path, **kwargs)
     if deterministic:
         return run_deterministic_investigation(collection, settings=settings)

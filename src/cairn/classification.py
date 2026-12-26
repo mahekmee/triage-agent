@@ -23,6 +23,7 @@ FailureCategory = Literal[
     "build",
     "docker_environment",
     "deployment_config",
+    "static_analysis",
     "unknown",
 ]
 
@@ -33,6 +34,7 @@ CATEGORIES: tuple[str, ...] = (
     "build",
     "docker_environment",
     "deployment_config",
+    "static_analysis",
 )
 
 CATEGORY_LABELS: dict[str, str] = {
@@ -42,6 +44,7 @@ CATEGORY_LABELS: dict[str, str] = {
     "build": "Build failure",
     "docker_environment": "Docker / environment failure",
     "deployment_config": "Deployment / configuration failure",
+    "static_analysis": "Static analysis failure",
     "unknown": "Unclassified failure",
 }
 
@@ -97,6 +100,9 @@ _RULES: tuple[tuple[str, int, str, re.Pattern[str]], ...] = (
      _c(r"Incompatible types in assignment|incompatible type", re.I)),
     ("type_check", 1, "mypy/pyright runner",
      _c(r"\b(?:mypy|pyright|tsc --noEmit|type-?check)\b", re.I)),
+    ("type_check", 7, "sarif type checker",
+     _c(r"^tool: (?:mypy|pyright|tsc|typescript|pytype|pyre)\b"
+        r"(?=[\s\S]*^results: [1-9]\d*)", re.M | re.I)),
     # Build
     ("build", 3, "rust compile error",
      _c(r"error: could not compile|error\[E\d{4}\]", re.I)),
@@ -113,6 +119,14 @@ _RULES: tuple[tuple[str, int, str, re.Pattern[str]], ...] = (
      _c(r"linker command failed|Undefined symbols for architecture", re.I)),
     ("build", 1, "syntax error", _c(r"\bSyntaxError\b")),
     ("build", 1, "build tool log", _c(r"^Build tool log: ", re.M)),
+    # Static analysis (SARIF)
+    ("static_analysis", 3, "sarif error results",
+     _c(r"^results: \d+, errors: [1-9]\d*, warnings: \d+", re.M)),
+    ("static_analysis", 2, "sarif warning results",
+     _c(r"^results: \d+, errors: \d+, warnings: [1-9]\d*", re.M)),
+    ("static_analysis", 2, "sarif findings",
+     _c(r"^[1-9]\d*\. \[(?:error|warning)\] ", re.M)),
+    ("static_analysis", 1, "sarif report", _c(r"^SARIF report: ", re.M)),
     # Docker / environment
     ("docker_environment", 3, "docker build failure",
      _c(r"failed to solve: |failed to solve with frontend|ERROR: failed to build|"
