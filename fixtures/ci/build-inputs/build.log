@@ -1,0 +1,10 @@
+2026-10-17T02:14:05Z ##[group]Run mvn -B -ntp verify
+[INFO] Scanning for projects...
+[INFO] Building ingest-service 0.4.0
+[INFO] --- compiler:3.13.0:compile (default-compile) @ ingest-service ---
+[ERROR] COMPILATION ERROR :
+[ERROR] /workspace/src/main/java/com/acme/ingest/SegmentWriter.java:[42,17] cannot find symbol
+  symbol:   method flushBuffer()
+  location: variable writer of type java.io.BufferedWriter
+[INFO] BUILD FAILURE
+[INFO] Total time:  3.412 s

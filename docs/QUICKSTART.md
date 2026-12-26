@@ -70,21 +70,25 @@ If `--repo` points at a directory that already contains files, `cairn demo` refu
 
 Prefer Python? From a clone, run the same demo with `python scripts/demo.py` (it accepts the same flags).
 
-### Structured investigation from a local failure log or JUnit XML
+### Structured investigation from local inputs (failure log, JUnit XML, build and container logs)
 
-The 0.3.0 path emits a stable `InvestigationReport` (schema `1.0`) and works from a plain failure log and/or JUnit XML test reports with no model or network:
+The 0.3.0 path emits a stable `InvestigationReport` (schema `1.0`) and works from a plain failure log, JUnit XML test reports, build-tool logs and container build logs with no model or network:
 
 ```bash
 cairn investigate --repo . --failure fixtures/ci/failed-workflow/logs.txt --deterministic
 cairn investigate --repo . --junit fixtures/ci/failed-workflow/junit.xml --deterministic
 cairn investigate --repo . --failure fixtures/ci/failed-workflow/logs.txt \
   --junit fixtures/ci/failed-workflow/junit.xml --deterministic
+cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log --deterministic
+cairn investigate --repo . --container-log fixtures/ci/build-inputs/container.log --deterministic
+cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log \
+  --container-log fixtures/ci/build-inputs/container.log --deterministic
 cairn investigate --repo . --failure ./failure.log --deterministic --format json --save-report report.json --quiet
 cairn report report.json --format markdown
 cairn benchmark run
 ```
 
-`--junit PATH` is repeatable and may be used with or without `--failure`; at least one of the two inputs is required. JUnit reports are parsed with the standard library only: bytes, test-case counts and retained failing details are bounded, DTD/entity declarations are rejected, missing/malformed/oversized reports become non-`ok` `junit_report` evidence plus collection issues, and contents are scrubbed before storage or prompting. `--deterministic` collects evidence and runs the deterministic rule-table classification; no model is called, so the report is `inconclusive` by design and says so. Without `--deterministic` (or `--replay CASSETTE`), a configured provider proposes claims and hypotheses from catalog evidence IDs and deterministic verification decides their status. `cairn benchmark run` evaluates the bundled 66-case synthetic dataset offline; see [EVALUATION.md](EVALUATION.md).
+`--junit`, `--build-log` and `--container-log` are repeatable and may be used with or without `--failure` and with each other; at least one of the four inputs is required. JUnit reports are parsed with the standard library only: bytes, test-case counts and retained failing details are bounded, DTD/entity declarations are rejected, missing/malformed/oversized reports become non-`ok` `junit_report` evidence plus collection issues, and contents are scrubbed before storage or prompting. Build-tool logs (`--build-log`: Maven, Gradle, Cargo, npm, yarn, MSBuild, Go, Make, CMake, pip, Python, webpack) and container build logs (`--container-log`: BuildKit, Docker, Podman) are scrubbed before parsing and capped in bytes (2 MiB), line length, retained diagnostics and failed-step length; each becomes one deterministic `build_log` or `container_build_log` summary naming the detected tool, matched error lines and (for containers) the failed build step, with a bounded tail fallback when no error line is recognized and explicit non-`ok` evidence plus collection issues for missing, non-file, unreadable or oversized inputs. `--deterministic` collects evidence and runs the deterministic rule-table classification; no model is called, so the report is `inconclusive` by design and says so. Without `--deterministic` (or `--replay CASSETTE`), a configured provider proposes claims and hypotheses from catalog evidence IDs and deterministic verification decides their status. `cairn benchmark run` evaluates the bundled 66-case synthetic dataset offline; see [EVALUATION.md](EVALUATION.md).
 
 ## 3. Re-verify the saved report offline
 

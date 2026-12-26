@@ -1,11 +1,11 @@
 # Cairn
 
-> **Cairn is an AI-powered CI failure investigator for developers and platform engineers using GitHub Actions.** When a workflow fails, Cairn collects job logs, failed-run metadata, commit diffs and recent history through the GitHub REST API (or local failure logs and JUnit XML reports), normalizes them into immutable evidence, classifies the failure deterministically, and uses an optional model to propose claims and hypotheses that are then verified deterministically against the evidence. It reports what failed, what is verified, what is only a hypothesis, and what remains unknown.
+> **Cairn is an AI-powered CI failure investigator for developers and platform engineers using GitHub Actions.** When a workflow fails, Cairn collects job logs, failed-run metadata, commit diffs and recent history through the GitHub REST API (or local failure logs, JUnit XML reports, build-tool logs and container build logs), normalizes them into immutable evidence, classifies the failure deterministically, and uses an optional model to propose claims and hypotheses that are then verified deterministically against the evidence. It reports what failed, what is verified, what is only a hypothesis, and what remains unknown.
 
 [![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-393-brightgreen)
+![Tests](https://img.shields.io/badge/tests-422-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-4%2F4-success)
 
 > **Core invariant:** no claim without evidence, no memory without a grounded report, no causal claim without a change. A valid quote or a real commit is never treated as proof of causation.
@@ -14,7 +14,7 @@ Cairn is a small, dependency-light, read-only harness (runtime dependency: `pyda
 
 ## What is Cairn?
 
-Cairn is a read-only CLI for investigating failed GitHub Actions workflow runs (or local failure logs and JUnit XML reports) with evidence you can audit.
+Cairn is a read-only CLI for investigating failed GitHub Actions workflow runs (or local CI inputs: failure logs, JUnit XML reports, build-tool logs and container build logs) with evidence you can audit.
 
 | Question | Answer |
 |---|---|
@@ -24,7 +24,7 @@ Cairn is a read-only CLI for investigating failed GitHub Actions workflow runs (
 
 There are two paths through the codebase, and both remain supported:
 
-- **Structured investigation (new in 0.3.0):** `cairn github investigate` pulls a failed run from the GitHub Actions REST API, and `cairn investigate` works from a local failure log and/or one or more JUnit XML test reports (`--junit`). Both collect immutable evidence, classify the failure with a deterministic rule table, optionally run a model for claims and hypotheses, verify those claims deterministically, and emit a stable JSON/Markdown `InvestigationReport` (schema `1.0`).
+- **Structured investigation (new in 0.3.0):** `cairn github investigate` pulls a failed run from the GitHub Actions REST API, and `cairn investigate` works from local inputs: a failure log (`--failure`), one or more JUnit XML test reports (`--junit`), build-tool logs (`--build-log`: Maven, Gradle, npm, yarn, Cargo, MSBuild, Go, Make, CMake, pip, Python, webpack) and container build logs (`--container-log`: Docker/BuildKit, Podman). Both collect immutable evidence, classify the failure with a deterministic rule table, optionally run a model for claims and hypotheses, verify those claims deterministically, and emit a stable JSON/Markdown `InvestigationReport` (schema `1.0`).
 - **Grounded triage (0.2.0):** `cairn triage` / `cairn demo` / `cairn verify` / `cairn remember` keep the original agent loop, transcript grounding verifier and approval-gated incident memory.
 
 Cairn is not a GitHub App, hosted service, database or auto-fixer. It needs no account or backend.
@@ -35,7 +35,7 @@ A failed GitHub Actions run is spread across a job log, step timings, the commit
 
 Cairn addresses that directly:
 
-1. **Deterministic collection.** `github_actions.py` fetches the run, failed jobs, failed job logs, the head commit diff, associated pull requests and recent history through documented GitHub REST endpoints. Local failure logs and JUnit XML reports (`local_inputs.py`) are bounded, scrubbed and read through the same normalizer. Missing or expired logs, permission and rate-limit errors, oversized responses, malformed JUnit XML and rejected DTD/entity declarations are recorded as evidence with a non-`ok` collection status and as collection issues instead of being hidden.
+1. **Deterministic collection.** `github_actions.py` fetches the run, failed jobs, failed job logs, the head commit diff, associated pull requests and recent history through documented GitHub REST endpoints. Local failure logs and JUnit XML reports (`local_inputs.py`) plus build-tool and container build logs (`build_inputs.py`) are bounded, scrubbed and read through the same normalizer into `local_log`, `junit_report`, `build_log` and `container_build_log` evidence. Missing or expired logs, permission and rate-limit errors, oversized responses, malformed JUnit XML, rejected DTD/entity declarations, unrecognized build output and oversized build logs are recorded as evidence with a non-`ok` collection status and as collection issues instead of being hidden.
 2. **Normalized, immutable evidence.** Every item has a unique `ev_<12 hex>` ID derived from its source and content hash, source type and identifier, timestamp, repository, commit SHA, file path, content or `blob://<sha256>` reference, content hash, collection status and provenance. Records freeze after collection. When a content-addressed `BlobStore` is configured through the Python API, large payloads are stored once and referenced by hash; otherwise the CLI keeps a bounded inline preview and marks it `truncated`.
 3. **Deterministic classification.** A transparent rule table labels the failure as `dependency`, `test`, `type_check`, `build`, `docker_environment`, `deployment_config` or `unknown`, listing matched signals and basis evidence IDs. `unknown` is a first-class answer.
 4. **LLM-assisted, deterministic verification.** With a configured model, the model proposes claims, hypotheses, alternatives and next steps using only catalog evidence IDs. A model cannot supply a verification status. Deterministic code then checks evidence validity, source reliability, temporal ordering and causal support. Causal claims are never `verified`; at best they are `partially_supported` with `correlated_only` support and confidence capped at `0.55`. A cited change timestamped after the failure contradicts the claim.
@@ -54,6 +54,14 @@ The same path accepts one or more JUnit XML test reports with `--junit` (with or
 ```bash
 cairn investigate --repo . --junit fixtures/ci/failed-workflow/junit.xml --deterministic
 cairn investigate --repo . --failure fixtures/ci/failed-workflow/logs.txt --junit fixtures/ci/failed-workflow/junit.xml --deterministic
+```
+
+Build-tool logs (`--build-log`) and container build logs (`--container-log`) are repeatable and may be combined with the other inputs. Each becomes one bounded, scrubbed summary record naming the detected tool, matched error lines and (for containers) the failed build step; the synthetic `fixtures/ci/build-inputs` logs classify as `build` and `docker_environment`:
+
+```bash
+cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log --deterministic
+cairn investigate --repo . --container-log fixtures/ci/build-inputs/container.log --deterministic
+cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log --container-log fixtures/ci/build-inputs/container.log --deterministic
 ```
 
 ```markdown
@@ -159,6 +167,8 @@ pipx install "git+https://github.com/mahekmee/triage-agent.git"
 cairn demo                                                  # offline grounded triage demo
 cairn investigate --repo . --failure ./failure.log --deterministic
 cairn investigate --repo . --junit fixtures/ci/failed-workflow/junit.xml --deterministic
+cairn investigate --repo . --build-log fixtures/ci/build-inputs/build.log --deterministic
+cairn investigate --repo . --container-log fixtures/ci/build-inputs/container.log --deterministic
 cairn benchmark run                                         # 66-case synthetic baseline
 ```
 
@@ -274,7 +284,8 @@ Blacksmith, WarpBuild and other GitHub Actions-compatible runners work only thro
 ## CLI usage
 
 ```text
-cairn investigate [--failure PATH] [--junit PATH ...] [--repo PATH]
+cairn investigate [--failure PATH] [--junit PATH ...]
+                  [--build-log PATH ...] [--container-log PATH ...] [--repo PATH]
                   [--fixture PATH | --source-dir PATH]
                   [--format markdown|json] [--save-report PATH] [--quiet]
                   [--deterministic | --replay PATH]
@@ -299,7 +310,7 @@ cairn forget <INC-NNN> [--memory-dir PATH]
 cairn bench
 ```
 
-- **`cairn investigate`** reads a bounded local failure log (`--failure`) and/or one or more JUnit XML reports (`--junit`, repeatable; at least one of `--failure` or `--junit` is required), optionally adds telemetry (`--fixture`/`--source-dir`) and read-only repository tools (`--repo`), collects immutable evidence, classifies it, and emits the structured report. Missing, unreadable, oversized or malformed JUnit reports become non-`ok` `junit_report` evidence plus collection issues; DTD and entity declarations are rejected and the XML is parsed with the standard library only. Without `--deterministic` or `--replay`, it uses the configured model provider.
+- **`cairn investigate`** reads local CI inputs — a bounded failure log (`--failure`), one or more JUnit XML reports (`--junit`), build-tool logs (`--build-log`) and container build logs (`--container-log`), each repeatable and any combination accepted with at least one required — optionally adds telemetry (`--fixture`/`--source-dir`) and read-only repository tools (`--repo`), collects immutable evidence, classifies it, and emits the structured report. Missing, unreadable, oversized or malformed JUnit reports become non-`ok` `junit_report` evidence plus collection issues; DTD and entity declarations are rejected and the XML is parsed with the standard library only. Build-tool and container logs are scrubbed before parsing, bounded in bytes, line length, diagnostic count and failed-step length, and become `build_log`/`container_build_log` evidence naming the detected tool (Maven, Gradle, Cargo, npm, yarn, MSBuild, Go, Make, CMake, pip, Python, webpack; BuildKit, Docker, Podman) plus matched error lines, or a bounded tail with `fallback=tail` when no error line is recognized; missing, non-file, unreadable or oversized logs become non-`ok` evidence plus collection issues. Without `--deterministic` or `--replay`, it uses the configured model provider.
 - **`cairn github investigate`** collects from the GitHub Actions REST API, then runs the same structured path. It requires a token from `GITHUB_TOKEN`/`GH_TOKEN` (unauthenticated use is announced on stderr and is subject to GitHub's low anonymous limits).
 - **`cairn report`** renders a saved `InvestigationReport` JSON as Markdown or canonical JSON without re-investigating; input may be `-` for stdin.
 - **`cairn benchmark run`** runs the 66-case synthetic benchmark. `--format json --output results.json` writes machine-readable metrics; `--category` and `--case` filter; `--live` opts into live-model evaluation (needs a configured provider and costs tokens).
@@ -367,7 +378,7 @@ Cairn verifies in two different ways, and neither proves causation on its own.
 - **Network only when you ask.** `cairn github investigate` talks only to the configured GitHub REST origin (`https://api.github.com` by default). A live model run sends the task, fixed instructions, bounded scrubbed evidence snippets and tool results to the endpoint you configure. If data must not leave your network, use a local OpenAI-compatible endpoint. See [`docs/DATA.md`](docs/DATA.md) for exactly what leaves the machine.
 - **Untrusted input and prompt injection.** Logs, diffs, repository files and PR metadata are attacker-controllable. Evidence is included in explicit `<untrusted_evidence>` blocks with an instruction never to follow instructions found inside it; values are scrubbed and bounded. The model cannot run arbitrary commands: tools are read-only, deny-by-default allowlisted and `run_cmd` is off unless explicitly enabled. Incident memory writes require approval. These controls reduce blast radius, not eliminate prompt-injection risk; keep a human review step.
 - **Secrets.** API keys and tokens are read from environment variables only. `GITHUB_TOKEN`/`GH_TOKEN` goes only in an `Authorization` header to the GitHub API origin; redirects are limited to three, must be HTTPS (or loopback HTTP for tests), and drop `Authorization` on host change. GitHub tokens, cloud keys, private keys, bearer headers, password/token assignments and URL credentials are scrubbed from logs and evidence before storage, reporting or model context. Tokens are never logged or written to reports or artifacts. Cowork artifact retention is kept short in the example (7 days).
-- **Bounds and path safety.** JSON/log responses, JUnit XML bytes, test-case counts and retained failing details, evidence sizes, catalog size, number of jobs/logs/files/commits/PRs and API requests are capped; timeouts apply; local paths reject `..`, absolute escapes, NUL and symlinks; git helpers run with a scrubbed environment and literal pathspecs.
+- **Bounds and path safety.** JSON/log responses, JUnit XML bytes, test-case counts and retained failing details, build/container log bytes (2 MiB), line length (400 chars), retained diagnostics (20) and failed-step length (300 chars), evidence sizes, catalog size, number of jobs/logs/files/commits/PRs and API requests are capped; timeouts apply; local paths reject `..`, absolute escapes, NUL and symlinks; git helpers run with a scrubbed environment and literal pathspecs.
 - **Fork and PR safety.** The REST example runs from the default branch on `workflow_run`, checks out the default branch with `persist-credentials: false`, requests read-only permissions and never checks out PR head code. Fork pull requests do not receive repository secrets by default.
 - **Scrubbed reports may still be sensitive.** Logs, diffs and evidence excerpts can contain internal paths or data even after secret scrubbing. Review artifacts before sharing. Report vulnerabilities privately per [`SECURITY.md`](SECURITY.md).
 
@@ -415,8 +426,8 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for change rules, [`ROADMAP.md`](ROADMA
 
 ## Roadmap
 
-- **Now:** structured GitHub Actions REST investigation, normalized immutable evidence (including JUnit XML test reports), deterministic classification and claim verification, stable JSON/Markdown reports, 66-case synthetic benchmark, GitHub Actions examples, legacy grounded triage/demo/memory.
-- **Next:** see [`ROADMAP.md`](ROADMAP.md) — more real-world CI failure patterns and evaluation, additional local inputs (build-tool and container logs), optional comments/SARIF renderers, richer git structural checks, cross-platform polish.
+- **Now:** structured GitHub Actions REST investigation, normalized immutable evidence (including JUnit XML test reports, build-tool logs and container build logs), deterministic classification and claim verification, stable JSON/Markdown reports, 66-case synthetic benchmark, GitHub Actions examples, legacy grounded triage/demo/memory.
+- **Next:** see [`ROADMAP.md`](ROADMAP.md) — more real-world CI failure patterns and evaluation, optional comments/SARIF renderers, richer git structural checks, cross-platform polish.
 - **Not planned:** applying fixes, hosted service, telemetry upload, autonomous remediation, or claiming accuracy from tiny scripted datasets or unverified live runs.
 
 ## License

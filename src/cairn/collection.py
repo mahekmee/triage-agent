@@ -14,6 +14,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from cairn import codeintel
+from cairn.build_inputs import (
+    MAX_BUILD_LOG_BYTES,
+    collect_build_tool_logs,
+    collect_container_build_logs,
+)
 from cairn.codeintel import GitError
 from cairn.evidence import BlobStore, EvidenceCatalog
 from cairn.local_inputs import MAX_JUNIT_BYTES, collect_junit_reports
@@ -81,16 +86,27 @@ class CollectionResult:
 
 
 def local_task(
-    repo_root: Path, failure_name: str | None, junit_names: Sequence[str] = ()
+    repo_root: Path,
+    failure_name: str | None,
+    junit_names: Sequence[str] = (),
+    build_names: Sequence[str] = (),
+    container_names: Sequence[str] = (),
 ) -> str:
-    if not junit_names:
-        subject = f"CI failure log `{failure_name}`"
-    elif failure_name is None:
+    parts: list[str] = []
+    if failure_name is not None:
+        parts.append(f"CI failure log `{failure_name}`")
+    if junit_names:
         rendered = ", ".join(f"`{name}`" for name in junit_names)
-        subject = f"JUnit XML report(s) {rendered}"
-    else:
-        rendered = ", ".join(f"`{name}`" for name in junit_names)
-        subject = f"CI failure log `{failure_name}` and JUnit XML report(s) {rendered}"
+        parts.append(f"JUnit XML report(s) {rendered}")
+    if build_names:
+        rendered = ", ".join(f"`{name}`" for name in build_names)
+        parts.append(f"build tool log(s) {rendered}")
+    if container_names:
+        rendered = ", ".join(f"`{name}`" for name in container_names)
+        parts.append(f"container build log(s) {rendered}")
+    subject = parts[0] if len(parts) <= 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    if not subject:
+        subject = "Local CI inputs"
     return (
         f"{subject} in repository `{repo_root.name}`. "
         "Investigate the failure, cite normalized evidence IDs, and correlate it "
@@ -103,20 +119,26 @@ def collect_local_failure(
     failure_path: Path | str | None = None,
     *,
     junit_paths: Sequence[Path | str] = (),
+    build_log_paths: Sequence[Path | str] = (),
+    container_log_paths: Sequence[Path | str] = (),
     catalog: EvidenceCatalog | None = None,
     blob_store: BlobStore | None = None,
     max_log_bytes: int = MAX_LOCAL_LOG_BYTES,
     max_junit_bytes: int = MAX_JUNIT_BYTES,
+    max_build_bytes: int = MAX_BUILD_LOG_BYTES,
 ) -> CollectionResult:
-    """Collect local failure log and/or JUnit XML plus read-only git evidence."""
+    """Collect local logs/JUnit XML plus read-only git evidence."""
     root = Path(repo_root).expanduser()
     if not root.exists() or not root.is_dir():
         raise CollectionError(f"repository path is not a directory: {root}")
     root = root.resolve()
     junit_list = list(junit_paths)
-    if failure_path is None and not junit_list:
+    build_list = list(build_log_paths)
+    container_list = list(container_log_paths)
+    if failure_path is None and not (junit_list or build_list or container_list):
         raise CollectionError(
-            "at least one local input is required: a failure log path or a JUnit XML report"
+            "at least one local input is required: a failure log, JUnit XML report, "
+            "build log, or container build log"
         )
     failure: Path | None = None
     if failure_path is not None:
@@ -167,6 +189,22 @@ def collect_local_failure(
     )
     issues.extend(junit_issues)
 
+    build_records, build_issues = collect_build_tool_logs(
+        catalog,
+        build_list,
+        repository=root.name,
+        max_bytes=max_build_bytes,
+    )
+    issues.extend(build_issues)
+
+    container_records, container_issues = collect_container_build_logs(
+        catalog,
+        container_list,
+        repository=root.name,
+        max_bytes=max_build_bytes,
+    )
+    issues.extend(container_issues)
+
     # Recent git history is collected deterministically if the directory is a repo.
     try:
         history = codeintel.recent_changes(root, limit=10)
@@ -188,7 +226,17 @@ def collect_local_failure(
     junit_names = [
         Path(raw).name for raw in junit_list if isinstance(raw, (str, Path)) and str(raw)
     ]
-    refs: dict[str, Any] = {"junit_evidence_ids": [r.evidence_id for r in junit_records]}
+    build_names = [
+        Path(raw).name for raw in build_list if isinstance(raw, (str, Path)) and str(raw)
+    ]
+    container_names = [
+        Path(raw).name for raw in container_list if isinstance(raw, (str, Path)) and str(raw)
+    ]
+    refs: dict[str, Any] = {
+        "junit_evidence_ids": [r.evidence_id for r in junit_records],
+        "build_evidence_ids": [r.evidence_id for r in build_records],
+        "container_evidence_ids": [r.evidence_id for r in container_records],
+    }
     if log_record is not None:
         refs["failure_evidence_id"] = log_record.evidence_id
     return CollectionResult(
@@ -198,6 +246,8 @@ def collect_local_failure(
             root,
             failure.name if failure is not None else None,
             junit_names,
+            build_names,
+            container_names,
         ),
         repository=root.name,
         collection_issues=tuple(issues),

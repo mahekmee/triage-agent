@@ -1,0 +1,10 @@
+2026-10-17T02:14:40Z ##[group]Run docker buildx build --progress=plain -t ingest:ci .
+#1 [internal] load build definition from Dockerfile
+#4 [2/3] RUN npm ci
+#4 0.812 npm error code ERESOLVE
+#4 0.812 npm error ERESOLVE unable to resolve dependency tree
+#4 ERROR: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1
+------
+ > [2/3] RUN npm ci:
+------
+ERROR: failed to solve: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1

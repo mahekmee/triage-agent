@@ -740,18 +740,22 @@ def investigate_local(
     failure_path: Path | str | None = None,
     *,
     junit_paths: Sequence[Path | str] = (),
+    build_log_paths: Sequence[Path | str] = (),
+    container_log_paths: Sequence[Path | str] = (),
     provider: Provider | None = None,
     settings: Settings | None = None,
     budget: Budget | None = None,
     max_log_bytes: int | None = None,
     max_junit_bytes: int | None = None,
+    max_build_bytes: int | None = None,
     blob_store_dir: Path | str | None = None,
     transcript_mode: TranscriptMode | None = None,
     deterministic: bool = False,
 ) -> InvestigationResult:
-    """Collect local failure log and/or JUnit XML plus git history and investigate.
+    """Collect local CI inputs plus git history and investigate.
 
-    With ``deterministic=True`` no model is invoked: collection and the
+    Accepts a failure log and/or JUnit XML, build-tool and container build
+    logs. With ``deterministic=True`` no model is invoked: collection and the
     deterministic failure classification are returned as a baseline report.
     """
     from cairn.evidence import BlobStore
@@ -762,12 +766,16 @@ def investigate_local(
     blob_store = BlobStore(blob_store_dir) if blob_store_dir is not None else None
     kwargs: dict[str, Any] = {
         "junit_paths": tuple(junit_paths),
+        "build_log_paths": tuple(build_log_paths),
+        "container_log_paths": tuple(container_log_paths),
         "blob_store": blob_store,
     }
     if max_log_bytes is not None:
         kwargs["max_log_bytes"] = max_log_bytes
     if max_junit_bytes is not None:
         kwargs["max_junit_bytes"] = max_junit_bytes
+    if max_build_bytes is not None:
+        kwargs["max_build_bytes"] = max_build_bytes
     collection = collect_local_failure(root, failure_path, **kwargs)
     if deterministic:
         return run_deterministic_investigation(collection, settings=settings)

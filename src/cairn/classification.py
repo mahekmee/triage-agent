@@ -101,7 +101,8 @@ _RULES: tuple[tuple[str, int, str, re.Pattern[str]], ...] = (
     ("build", 3, "rust compile error",
      _c(r"error: could not compile|error\[E\d{4}\]", re.I)),
     ("build", 3, "gradle/maven build failed",
-     _c(r"BUILD FAILED|BUILD FAILURE|Compilation failed|Execution failed for task", re.I)),
+     _c(r"BUILD FAILED|BUILD FAILURE|Compilation failed|Compilation failure|"
+        r"Failed to execute goal|Execution failed for task", re.I)),
     ("build", 3, "webpack module build failed",
      _c(r"Module build failed|Module not found: Error", re.I)),
     ("build", 3, "msbuild error", _c(r"error MSB\d{4}|MSB\d{4}:")),
@@ -111,10 +112,14 @@ _RULES: tuple[tuple[str, int, str, re.Pattern[str]], ...] = (
     ("build", 2, "linker error",
      _c(r"linker command failed|Undefined symbols for architecture", re.I)),
     ("build", 1, "syntax error", _c(r"\bSyntaxError\b")),
+    ("build", 1, "build tool log", _c(r"^Build tool log: ", re.M)),
     # Docker / environment
     ("docker_environment", 3, "docker build failure",
-     _c(r"failed to solve: |ERROR: failed to build|Cannot connect to the Docker daemon|"
-        r"toomanyrequests", re.I)),
+     _c(r"failed to solve: |failed to solve with frontend|ERROR: failed to build|"
+        r"executor failed running|failed to register layer|failed to compute cache key|"
+        r"Cannot connect to the Docker daemon|toomanyrequests", re.I)),
+    ("docker_environment", 1, "container build log",
+     _c(r"^Container build log: ", re.M)),
     ("docker_environment", 3, "no space left on device",
      _c(r"no space left on device", re.I)),
     ("docker_environment", 3, "disk quota exceeded",
