@@ -4,9 +4,24 @@ All notable changes are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning: [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-26
 
 ### Added
+
+- **Structured GitHub Actions REST investigation** — `cairn github investigate` collects a completed failed workflow run, failed job logs, the head commit diff, associated pull requests and recent history from the GitHub REST API using a read-only token (`GITHUB_TOKEN`/`GH_TOKEN`, `actions: read` + `contents: read`). Redirects are bounded and strip `Authorization` on host change; responses, logs, diffs and request counts are capped; expired/missing logs, permission errors, rate limits and API failures become non-`ok` evidence plus collection issues instead of hidden gaps. A copy-paste separate `workflow_run` example is in `examples/github-actions/investigate-failed-run.yml` (the legacy `gh`-staged example remains in `failed-workflow-triage.yml` with a header distinguishing the two).
+- **Normalized immutable evidence catalog** (`evidence.py`, `collection.py`, `scrubbing.py`) — deterministic content-derived `ev_<12 hex>` IDs, frozen `EvidenceRecord`s with source type/ID, timestamp, repository, commit SHA, file path, content or `blob://<sha256>` reference, content hash, collection status and read-only provenance; content-addressed symlink-safe blob store; lossless JSON serialization that rejects tampered content/IDs/extra keys; deterministic secret scrubbing before storage, reporting or model context.
+- **Deterministic failure classification** (`classification.py`) — transparent rule table for dependency, test, type-checking, build, Docker/environment and deployment/configuration failures with matched signals and basis evidence IDs; `unknown` when no signature matches; fixed tie-break order.
+- **Claim and hypothesis verification** (`claims.py`, `reporting.py`) — model drafts only propose claims/hypotheses using catalog evidence IDs and cannot supply status; Cairn computes evidence validity, source reliability, temporal correlation, causal support, status (`verified`, `partially_supported`, `unsupported`, `inconclusive`) and confidence. Unknown evidence IDs are rejected and counted; causal claims are never `verified` (capped at `partially_supported`/`correlated_only`, confidence `<= 0.55`); a cited change timestamped after the failure contradicts the claim; hypotheses are never established and `established_root_cause` is always null.
+- **Stable structured reports** — `InvestigationReport` schema `1.0` in fixed section order (incident summary, workflow info, failure classification, relevant logs, relevant code changes, hypotheses, supporting evidence, verification results, alternative explanations, missing information, next investigation steps, execution metadata) rendered deterministically as JSON or Markdown; `cairn report` re-renders saved JSON; `transcript_mode` separates `live_model`, `replay`, `deterministic_baseline`, `partial` and `none`; `--deterministic` makes no model call and reports `inconclusive`.
+- **New CLI verbs** — `cairn investigate --failure PATH` (local structured investigation, `--deterministic`/`--replay`, `--repo`, telemetry, `--save-report`, `--format json|markdown`, `--quiet`), `cairn github investigate` (`--repository`/`--run-id` or `--event-path`; skips non-failure `workflow_run` events), `cairn report`, and `cairn benchmark run`.
+- **66-case synthetic benchmark** (`benchmark.py`, `benchmarks/dataset.json`, `scripts/build_benchmark_dataset.py`) — 60 usable-log cases across six failure categories with planted changes and distractor diffs, plus 6 incomplete-evidence abstention cases, evaluated through the real collector via an in-memory transport. Default `deterministic_baseline` makes no model calls; opt-in `--live` uses a configured live provider and refuses mock/replay providers. Metrics include classification accuracy, root-cause accuracy (usable-evidence subset only), commit localization, evidence precision, unsupported claim rate, inconclusive rate, abstention, median latency, cost and tool failures; JSON output via `--format json`/`--output`.
+- **Evaluation and integration docs** — `docs/EVALUATION.md` (dataset, modes, metrics, interpretation limits), `docs/GITHUB_ACTIONS.md` (REST endpoints, permissions, failure mapping, separate vs in-original workflow, legacy example, runner compatibility), and updated README with all required sections.
+- **Security regression suite** (`tests/test_security_investigation.py`) — token leakage, secret scrubbing, steerable redirects, oversized/expired logs, path traversal/symlink defenses, prompt-injection framing and hostile evidence content, plus deterministic benchmark tests (`tests/test_benchmark.py`), structured investigation tests and CLI tests.
+- **Packaging** — version `0.3.0`; benchmark dataset force-included in the wheel as `cairn/_benchmarks/dataset.json` (and `/benchmarks` in the sdist) with `default_dataset_path()` package fallback; `scripts/verify.py` now also runs the deterministic benchmark baseline and sets `PYTHONPATH=src` offline.
+
+### Security
+
+- **Structured-path hardening** — GitHub tokens and secret patterns are scrubbed from all collected text before storage/reporting/prompting; tokens are never placed in model context, logs or artifacts; requests/redirects/responses/logs/jobs/diffs/commits/PRs are bounded with timeouts; untrusted evidence is wrapped in explicit `<untrusted_evidence>` blocks; only read-only allowlisted tools are exposed; catalog tampering and unknown evidence IDs are rejected. The Actions example uses minimal read-only permissions, checks out the default branch with `persist-credentials: false`, and relies on GitHub withholding repository secrets from fork PRs.
 
 - **CI-failure investigator positioning** — Cairn is now described as an AI-powered CI failure investigator for developers and platform engineers using GitHub Actions, differentiated by verifying the evidence behind its conclusions. The homepage answers what it is, who it is for and why it differs above the fold; the README, `llms.txt`, `SKILL.md`, package metadata and docs were rewritten around failed workflows.
 - **`cairn demo` offline CI sample** — builds the deterministic demo repository locally, reads the synthetic failed `ci / test (3.12)` job log (`fixtures/ci/failed-workflow/logs.txt`) through the `files` connector, replays the scripted `ci_test_failure` cassette against the real read-only tools, runs the grounding verifier and prints the report (`--repo`, `--format json|markdown`, `--quiet`, `--save-report`, `--save-transcript`). Runs with no model, API key or network; `python scripts/demo.py` wraps it from a checkout, and the wheel bundles the demo assets (`_demo/`).
@@ -32,6 +47,10 @@ versioning: [SemVer](https://semver.org/).
 ### Security
 
 - **Defense hardening** — git helpers run with a scrubbed environment and literal pathspecs; git, `read_file`, `run_cmd`, telemetry, memory and provider responses are size/time bounded; symlinks and path escapes are refused for repo reads, telemetry, memory notes and derived index writes; provider URLs require HTTPS off-loopback (or explicit `CAIRN_ALLOW_INSECURE_HTTP=1`), refuse redirects and validate cassettes; verifier checks quote meaning, `ref` presence, commit/symbol token boundaries and full-SHA root-cause agreement; CLI/memory inputs are capped. Covered by `tests/test_security.py`.
+
+### Changed
+
+- **README and docs rewritten for the structured investigator** — required README sections (what it is, problem, example investigation, product demo, quick start, installation, GitHub Actions integration, CLI usage, configuration, supported providers, evidence verification, security and privacy, limitations, evaluation methodology, contributing, roadmap). Old docs no longer claim "no GitHub API integration" and now distinguish the REST example from the legacy `gh`-staged example. `ui/data.js` regenerated for version `0.3.0`.
 
 ## [0.2.0] - 2026-12-21
 
@@ -81,5 +100,6 @@ First working harness: one alert in, one schema-validated incident report out.
 - Scripted mock provider, record/replay cassettes, and an Anthropic adapter.
 - Initial eval harness and CI gate.
 
+[0.3.0]: https://github.com/mahekmee/triage-agent/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mahekmee/triage-agent/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mahekmee/triage-agent/releases/tag/v0.1.0

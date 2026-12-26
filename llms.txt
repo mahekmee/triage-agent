@@ -2,23 +2,26 @@
 
 > AI-powered CI failure investigator for developers and platform engineers using GitHub Actions. When a workflow fails, Cairn collects job logs, recent commits, changed files and relevant test output, correlates the failure with code changes, checks alternatives, validates the evidence and reports what failed, why, what changed, the supporting evidence and what remains uncertain.
 
-Cairn is a small, dependency-light, read-only Python CLI (only `pydantic` at runtime) that verifies the evidence behind its conclusions. Every evidence item quotes an exact substring of a read-only tool that actually ran; every causal claim names a real commit/path/symbol re-checked against the transcript and git. It is not a GitHub App and makes no GitHub API calls.
+Cairn is a small, dependency-light, read-only Python CLI (only `pydantic` at runtime) that verifies the evidence behind its conclusions. In the structured path it collects immutable normalized evidence (including from the GitHub Actions REST API with a read-only token), classifies failures deterministically, and verifies model-proposed claims deterministically: claims are `verified`, `partially_supported`, `unsupported` or `inconclusive`; causal claims are never `verified` (capped at `partially_supported`/`correlated_only`, confidence <= 0.55); unknown evidence IDs are rejected; `established_root_cause` is always null. The legacy path verifies that every evidence quote is an exact substring of a read-only tool that ran. Cairn is not a GitHub App or hosted service.
 
-Start with the [README](https://github.com/mahekmee/triage-agent/blob/main/README.md): five-second answers, the 64-second demo GIF, quick start (`pipx install "git+https://github.com/mahekmee/triage-agent.git"` then `cairn demo`), an example report and the GitHub Actions integration.
+Start with the [README](https://github.com/mahekmee/triage-agent/blob/main/README.md): five-second answers, the 64-second demo GIF, quick start (`pipx install "git+https://github.com/mahekmee/triage-agent.git"` then `cairn demo`), an example investigation, the GitHub Actions integration and evaluation methodology.
 
 ## Core invariant
 
-No claim without a quote, no memory without a grounded report, no causal claim without a change.
+No claim without evidence, no memory without a grounded report, no causal claim without a change.
 
 ## Quick links
 
 - [README.md](https://github.com/mahekmee/triage-agent/blob/main/README.md): positioning, quick start, Actions example, sample report, evidence verification, privacy/security, architecture and CLI reference
-- [docs/QUICKSTART.md](https://github.com/mahekmee/triage-agent/blob/main/docs/QUICKSTART.md): install, run the offline sample, re-verify it, try a live investigation, use it in GitHub Actions
+- [docs/QUICKSTART.md](https://github.com/mahekmee/triage-agent/blob/main/docs/QUICKSTART.md): install, run the offline sample, try structured investigation, re-verify, live investigation, GitHub Actions
+- [docs/GITHUB_ACTIONS.md](https://github.com/mahekmee/triage-agent/blob/main/docs/GITHUB_ACTIONS.md): REST endpoints, minimal permissions, failure mapping, separate vs in-original workflow, legacy example, runner compatibility
+- [docs/EVALUATION.md](https://github.com/mahekmee/triage-agent/blob/main/docs/EVALUATION.md): 66-case synthetic benchmark, deterministic baseline vs opt-in live mode, metrics and limits
 - [docs/DEMO.md](https://github.com/mahekmee/triage-agent/blob/main/docs/DEMO.md): 60–90 second demo scene script, reproduction and truthfulness notes
-- [docs/EVIDENCE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/EVIDENCE.md): report schema, verifier rules, tamper walkthrough, limits of verification
+- [docs/EVIDENCE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/EVIDENCE.md): structured evidence/claim verification contract, legacy verifier rules, tamper walkthrough, limits of verification
 - [docs/PROVIDERS.md](https://github.com/mahekmee/triage-agent/blob/main/docs/PROVIDERS.md): Anthropic, OpenAI-compatible endpoints, URL rules, budgets, record/replay
-- [docs/DATA.md](https://github.com/mahekmee/triage-agent/blob/main/docs/DATA.md): data flow, what a live model call sends, local artifacts, secrets, static site
-- [examples/github-actions/failed-workflow-triage.yml](https://github.com/mahekmee/triage-agent/blob/main/examples/github-actions/failed-workflow-triage.yml): investigate a failed workflow via `workflow_run` and `gh run view --log-failed`
+- [docs/DATA.md](https://github.com/mahekmee/triage-agent/blob/main/docs/DATA.md): data flow, what a live model call sends, GitHub REST traffic, local artifacts, secrets, static site
+- [examples/github-actions/investigate-failed-run.yml](https://github.com/mahekmee/triage-agent/blob/main/examples/github-actions/investigate-failed-run.yml): copy-paste REST investigation on `workflow_run` completion with minimal read permissions
+- [examples/github-actions/failed-workflow-triage.yml](https://github.com/mahekmee/triage-agent/blob/main/examples/github-actions/failed-workflow-triage.yml): legacy investigate-a-failed-workflow via `workflow_run` and `gh run view --log-failed`
 - [SKILL.md](https://github.com/mahekmee/triage-agent/blob/main/SKILL.md): instructions for coding agents that want to install or use Cairn
 - [docs/ARCHITECTURE.md](https://github.com/mahekmee/triage-agent/blob/main/docs/ARCHITECTURE.md): run flow, seams and invariants
 - [docs/AUDIT.md](https://github.com/mahekmee/triage-agent/blob/main/docs/AUDIT.md): release audit, plan matrix, security hardening and verification log
@@ -31,13 +34,17 @@ No claim without a quote, no memory without a grounded report, no causal claim w
 
 ## Commands
 
+- `cairn investigate --failure PATH [--repo PATH] [--deterministic | --replay PATH] [--format json|markdown] [--save-report PATH] [--quiet]`: collect a local failure log into immutable evidence, classify deterministically, optionally run a configured model, verify claims deterministically and emit `InvestigationReport` 1.0; `--deterministic` calls no model and reports `inconclusive`
+- `cairn github investigate [--repository OWNER/REPO] [--run-id RUN_ID] [--event-path PATH] [--repo PATH] [--deterministic | --replay PATH] [--format json|markdown] [--save-report PATH] [--quiet]`: fetch a failed GitHub Actions run, logs, diff, associated PRs and history through the GitHub REST API using `GITHUB_TOKEN`/`GH_TOKEN`, then run the structured investigation; `--event-path` skips non-failure events
+- `cairn report [JSON_PATH|-] [--format markdown|json] [--output PATH]`: re-render or validate a saved structured report offline
+- `cairn benchmark run [--format text|json] [--output PATH] [--dataset PATH] [--category CATEGORY] [--case ID] [--live] [--quiet]`: evaluate the 66-case synthetic benchmark; deterministic baseline by default, `--live` opt-in and refuses mock/replay providers
 - `cairn demo [--repo PATH] [--format json|markdown] [--quiet] [--save-report PATH] [--save-transcript PATH]`: build the deterministic demo repository, investigate the synthetic failed-workflow sample offline and print the verified report (no model, key or network)
-- `cairn triage <task...>`: investigate a real failure with a configured live provider or `--replay`; `--repo`, `--source-dir` / `--fixture`, `--memory-dir`, `--save-report`, `--save-transcript`
-- `cairn verify --report FILE --transcript FILE [--repo PATH] [--format text|json]`: re-run grounding verification offline, optionally proving the causal commit/path/symbol against git
+- `cairn triage <task...>`: legacy grounded triage with a configured live provider or `--replay`; `--repo`, `--source-dir` / `--fixture`, `--memory-dir`, `--save-report`, `--save-transcript`
+- `cairn verify --report FILE --transcript FILE [--repo PATH] [--format text|json]`: re-run legacy grounding verification offline, optionally proving the causal commit/path/symbol against git
 - `cairn remember --report FILE --approved-by NAME`: write an approved, grounded `INC-NNN.md` record embedding the canonical report and hash
 - `cairn memory [query...] [--verify] [--why]`: list, search, explain or revalidate incident memory
 - `cairn forget <id>`: delete one incident note and refresh the derived index
-- `cairn bench`: run the deterministic scorecard and eval gate
+- `cairn bench`: run the legacy deterministic scorecard and eval gate
 
 ## Verify offline
 
@@ -45,11 +52,11 @@ No claim without a quote, no memory without a grounded report, no causal claim w
 ruff check .
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -q
 python scripts/build_ui_data.py --check
-python evals/runner.py          # PASSED 4/4 (100%)
-python scripts/verify.py
+python evals/runner.py          # PASSED 4/4 (100%), scripted legacy gate
+python scripts/verify.py        # lint, tests, UI-data check, evals and benchmark baseline
 ```
 
-No network or API key is needed for `cairn demo`, tests, replay, the static UI data check or evals. `ui/data.js` is generated deterministically from the real offline runs and the `ci_test_failure` showcase. The bundled cassettes are deterministic scripted benchmarks against real read-only tools, not live-model recordings; the demo and its GIF are labeled the same way. `tests/test_ui.py` checks Python/Node verifier parity when `node` is installed (CI runs it); some symlink tests need symlink privilege (Windows skips them, Linux CI runs them).
+No network, API key or GitHub token is needed for `cairn demo`, `--deterministic`, tests, replay, the static UI data check, the legacy eval gate or the benchmark baseline. `ui/data.js` is generated deterministically from the real offline runs and the `ci_test_failure` showcase. The bundled cassettes are deterministic scripted benchmarks against real read-only tools, not live-model recordings; the demo and its GIF are labeled the same way. The 66-case benchmark is synthetic and served through an in-memory GitHub transport; baseline numbers are not live-model accuracy and not real-repository accuracy. Tests use mocked/synthetic GitHub transports and no live model calls. `tests/test_ui.py` checks Python/Node verifier parity when `node` is installed (CI runs it); some symlink tests need symlink privilege (Windows skips them, Linux CI runs them).
 
 ## Static UI and demo
 

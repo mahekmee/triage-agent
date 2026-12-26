@@ -8,13 +8,14 @@ Cairn reads **process environment variables only**. It never auto-loads `.env`, 
 
 | Mode | How | Network | Use for |
 |---|---|---|---|
-| Offline demo | `cairn demo` | None (blocked in tests) | First run, reviewing the report format, reproducing the website data |
-| Replay | `cairn triage --replay <cassette.json>` | None | Re-running a recorded/scripted investigation deterministically |
-| Live Anthropic | `CAIRN_PROVIDER=anthropic` | HTTPS to Anthropic | Real investigations with the optional Anthropic SDK |
+| Offline demo | `cairn demo` | None (blocked in tests) | First run, reviewing the legacy report format, reproducing the website data |
+| Deterministic baseline | `cairn investigate --deterministic`, `cairn github investigate --deterministic` | None for local; GitHub REST only for `github` | Deterministic collection, classification and an honest `inconclusive` structured report with no model call |
+| Replay | `cairn triage --replay <cassette.json>`, `cairn investigate --replay <cassette.json>` | None (plus GitHub REST if source is a run) | Re-running a recorded/scripted investigation deterministically |
+| Live Anthropic | `CAIRN_PROVIDER=anthropic` | HTTPS to Anthropic | Live legacy triage or structured investigation with the optional Anthropic SDK |
 | Live OpenAI-compatible | `CAIRN_PROVIDER=openai-compatible` | HTTPS (or loopback HTTP) to your endpoint | Local models (Ollama, vLLM, LM Studio) or any hosted OpenAI-compatible API |
-| Record | `cairn triage --record <cassette.json>` | Live provider | Capturing a live run so it can be replayed |
+| Record | `cairn triage --record <cassette.json>` | Live provider | Capturing a live legacy run so it can be replayed |
 
-There is no implicit mock or canned report: `cairn triage` refuses to run without a configured live provider or `--replay`. The `mock` provider is test-only and used by the offline demo and evals.
+There is no implicit mock or canned report: live triage and structured investigation (without `--deterministic` or `--replay`) refuse to run without a configured live provider. The `mock` provider is test-only and used by the offline demo and evals; `cairn benchmark run --live` refuses mock and replay providers so scripted output is never reported as live accuracy.
 
 ## Anthropic
 
@@ -84,7 +85,7 @@ Committed cassettes in `evals/cassettes/` are **deterministic scripted benchmark
 
 ## Data sent to a model
 
-A live run sends the task (alert text), retrieved memory notes, tool schemas and the results of read-only tools the model calls to your configured provider. Nothing else leaves the machine. A local OpenAI-compatible endpoint keeps data on your network. See [DATA.md](DATA.md) for the full table.
+A live legacy `cairn triage` run sends the task (alert text), retrieved memory notes, tool schemas and the results of read-only tools the model calls to your configured provider. A live structured investigation (`cairn investigate`, `cairn github investigate`) sends the generated task, fixed instructions, scrubbed bounded evidence snippets inside `<untrusted_evidence>` tags with catalog IDs, bounded tool results and verification feedback. GitHub tokens and API keys are never sent to the model. Nothing else leaves the machine; `cairn github investigate` separately talks only to the configured GitHub REST origin. A local OpenAI-compatible endpoint keeps model data on your network. See [DATA.md](DATA.md) for the full table.
 
 ## Prompt injection and safety
 

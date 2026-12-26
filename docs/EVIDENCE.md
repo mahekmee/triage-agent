@@ -1,10 +1,73 @@
 # Evidence verification and limits
 
-Cairn's difference is that it **verifies the evidence behind its conclusions**. This page describes the contract, what the verifier checks, how to reproduce and tamper with a report, and — just as importantly — what verification does not prove.
+Cairn's difference is that it **verifies the evidence behind its conclusions**. This page describes both verification paths — the structured evidence catalog and deterministic claim verification introduced in 0.3.0, and the legacy transcript grounding verifier used by `cairn demo`/`cairn triage`/`cairn verify` — how to reproduce and tamper with a report, and, just as importantly, what verification does not prove.
 
-## The contract
+## Structured evidence and claim verification (0.3.0)
 
-Every run validates the model's output in two stages:
+`cairn investigate` and `cairn github investigate` collect evidence before any model runs, freeze it, and then have deterministic code — not the model — decide what each proposed claim establishes.
+
+### Normalized immutable evidence (`src/cairn/evidence.py`)
+
+Every collected item (workflow run, job, job log, commit, diff, associated PR, history, local failure log, git history/diff, read-only tool output) is an `EvidenceRecord` with:
+
+| Field | Meaning |
+|---|---|
+| `evidence_id` | Deterministic `ev_<12 hex>`, derived from source type, source identifier, content hash and collection status; rejected if malformed |
+| `source_type` | e.g. `github_run`, `github_job`, `github_log`, `github_commit`, `github_diff`, `github_pr`, `github_history`, `local_log`, `git_history`, `git_diff`, `tool`, `memory`, `config` |
+| `source_id` | Provider/repository/path identifier (for tools: `tool/<name>/<hash>`) |
+| `timestamp` | Source timestamp when known |
+| `repository`, `commit_sha`, `file_path` | Context (SHA validated as 7–40 hex; paths bounded and NUL-free) |
+| `content` / `content_ref` | Scrubbed, bounded content, or a `blob://<sha256>` reference when a `BlobStore` is configured |
+| `content_hash` | SHA-256 of the content; tampering fails `EvidenceCatalog.from_dict` |
+| `collection_status` | `ok`, `truncated`, `missing`, `expired`, `permission_denied`, `rate_limited` or `error` |
+| `provenance` | Read-only mapping with collector, endpoint, error kind, clipping or truncation metadata |
+
+Records are frozen (`MappingProxyType` provenance) and deduplicated on identical entries. Missing or failed collection is explicit evidence plus a `collection_issues` note; an `ok` record must have content or a content reference. Content over the inline limit is stored once in a content-addressed, symlink-safe `BlobStore` when one is supplied, referenced by hash and given a truncated preview; without a blob store the preview is marked `truncated` and `full_content=not_stored`. Catalog serialization (`to_dict`/`from_dict`) is lossless and rejects unknown keys, bad IDs, bad statuses and content/hash mismatches.
+
+### Deterministic claim verification (`src/cairn/claims.py`)
+
+The model only proposes a `DraftReport` (`reporting.py`) containing claims, hypotheses, alternatives, missing information and next steps. A model cannot supply a verification status: `ClaimDraft` forbids extra fields such as `verification_status`. Deterministic code then evaluates each claim:
+
+| Dimension | Values |
+|---|---|
+| `evidence_validity` | `valid`, `partial`, `invalid`, `missing` — references must resolve to catalog IDs; at least one usable (`ok`/`truncated`) record; supplied quotes must occur verbatim in record content |
+| `source_reliability` | `high`, `medium`, `low`, `unusable` — computed from source type, tool name and collection status (e.g. truncated high-reliability sources downgrade to medium) |
+| `temporal_correlation` | `before_failure`, `after_failure`, `unknown`, `not_applicable` — compares change timestamp to failure evidence timestamp |
+| `causal_support` | `not_claimed`, `correlated_only`, `insufficient`, `contradicted` |
+| `verification_status` | `verified`, `partially_supported`, `unsupported`, `inconclusive` |
+| `confidence` | Adjusted by Cairn, not copied blindly from the model; causal claims capped at `0.55` |
+
+Rules:
+
+1. **Unknown evidence IDs are rejected and counted.** `validate_claim_refs` and claim verification never silently ignore an ID that is not in the catalog; such a claim becomes `unsupported` and the report counts `unknown_evidence_rejected`.
+2. **A valid observation is not causation.** An observation supported by usable evidence with no conflicting quotes can be `verified`. A causal claim is **never** `verified`.
+3. **Causal claims cap at `partially_supported`.** With usable failure evidence plus usable change evidence cited, a causal claim gets `partially_supported`, `causal_support=correlated_only` and confidence `<= 0.55`, with a remaining uncertainty saying the change predates the failure but causation is not proven.
+4. **Log-only causal claims are `inconclusive`.** A valid log quote alone cannot support a causal explanation (`insufficient`).
+5. **Postdating changes contradict the claim.** If the cited change is timestamped after the failure, the claim is `unsupported` with `causal_support=contradicted`.
+6. **Unknown or missing evidence yields `inconclusive` or `unsupported`,** never a verified status.
+
+### Structured report contract (`src/cairn/reporting.py`)
+
+`InvestigationReport` (`schema_version: "1.0"`, `extra="forbid"`) has these sections in fixed order:
+
+1. `summary` — incident summary: title, status, failure category, repository/commit, confidence, `root_cause_established=false`, `established_root_cause=null`
+2. `workflow` — provider, repository, run/workflow metadata, failed jobs, associated pull requests
+3. `failure_classification` — deterministic rule-table category, secondary candidates, confidence, matched signals, basis evidence IDs, explanation
+4. `relevant_logs` — bounded log excerpts with status and evidence IDs
+5. `relevant_code_changes` — diff/commit/history excerpts with evidence IDs
+6. `hypotheses` — proposed explanations with `is_established=false` always, status and confidence
+7. `supporting_evidence` — normalized evidence items with content or reference, hash, status, provenance and `referenced_by`
+8. `verification` — summary counts, claim list with all dimensions, causal cap, rules applied
+9. `alternative_explanations`
+10. `missing_information` — from collection, deterministic baseline, model or verifier, with evidence IDs
+11. `next_investigation_steps` — each with rationale and evidence IDs
+12. `execution` — schema/cairn version, transcript mode, provider/model, terminal reason, steps, retries, tool calls/errors, tokens, cost, wall time, evidence count and collection issues
+
+Hypotheses are derived from verified claims and carry statuses such as `supported_by_evidence` (confidence `<= 0.8`), `supported_by_correlation_only` (`<= 0.55`), `unresolved` (`<= 0.25`) or `unsupported` (`0.0`); never `is_established`. `investigation_status` is `investigated` only when there is usable failure evidence, an accepted draft, at least one supported claim and terminal reason `ok`; otherwise `inconclusive`. Report fields and Markdown are a pure function of the collection, classification, claims and draft: field order is fixed, and `cairn report report.json --format markdown` re-renders the same JSON without re-investigating. Every verification check lives in `claims.py`, `reporting.py` and their tests.
+
+## Legacy grounding contract (0.2.0)
+
+Every legacy `cairn triage`/`cairn demo` run validates the model's output in two stages:
 
 1. **Schema validation** (`src/cairn/output.py`) — extracts a JSON object from the model's final message (bare, fenced, or with surrounding prose) and validates it as an `IncidentReport`.
 2. **Grounding verification** (`src/cairn/verify.py`) — checks every claim in the report against the tool outputs that actually occurred in that run.
@@ -13,7 +76,7 @@ A run reaches status `ok` only when both pass. Schema or grounding errors are fe
 
 Invariant: **no claim without a quote, no memory without a grounded report, no causal claim without a change.**
 
-## Report schema
+## Legacy IncidentReport schema
 
 | Field | Required | Rules |
 |---|---|---|
@@ -70,7 +133,7 @@ Example (from the bundled demo):
 }
 ```
 
-## What the verifier checks
+## What the legacy verifier checks
 
 ### 1. Sources are real
 
@@ -170,5 +233,9 @@ Verification proves **faithfulness to evidence**, not truth in the world:
 - `confidence`, `severity`, `summary`, `root_cause` prose and `suggested_fix` are not mechanically provable; only their structural claims (cited SHAs, grounding, schema) are checked.
 - Quote matching confirms the text came from a tool output; it cannot tell whether the log itself is truthful (logs and repository files are untrusted input).
 - `uncertainties` are the model's own statement of gaps, not an exhaustive audit of everything it did not check.
+- In the structured path, a `partially_supported` causal claim with `correlated_only` support proves only that usable failure and change evidence exist and the change predates the failure; it does not prove the change caused the failure. The report never establishes a root cause.
+- Structured evidence reflects what the GitHub API or local files returned at collection time. Expired logs, missing permissions, rate limits or truncated responses are reported as non-`ok` evidence and missing information, and lead to `inconclusive` when usable failure evidence or a supported claim is absent.
+- In `--deterministic` mode no model is called, so there are no claims or hypotheses and the report is always `inconclusive`; deterministic classification confidence is rule strength, not a probability of root cause.
+- Tampering checks apply to loaded evidence catalogs and claim references; neither path proves that the model's prose summary or suggested next step is correct or safe to execute without human review.
 
-That is why the report ends: *Waiting for human review and approval before executing.* Cairn proposes; a human decides.
+That is why the legacy report ends: *Waiting for human review and approval before executing.* Cairn proposes; a human decides.

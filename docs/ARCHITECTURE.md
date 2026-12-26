@@ -35,6 +35,39 @@ Every terminal path returns an `AgentResult` with a status; model, tool or provi
 
 The loop is bounded on steps, tokens and dollars (`Budget`). Provider retries use exponential backoff with jitter and do not consume a step. Context compaction preserves the head and recent tail and inserts a notice telling the model that earlier tool output was summarized, so it does not silently repeat work.
 
+## Structured investigation path (0.3.0)
+
+The structured path sits alongside the legacy agent loop; it does not change `cairn triage`, its cassettes or the browser verifier.
+
+```text
+local failure log ──┐
+GitHub REST API ────┤  (collection.py, github_actions.py)
+                    ▼
+        deterministic collection + scrubbing
+                    ▼
+     immutable EvidenceCatalog (evidence.py)
+        ev_<12 hex>, sha256, status, provenance
+                    ▼
+ deterministic failure classification (classification.py)
+                    ▼
+   [optional] model proposes DraftReport
+        claims / hypotheses / next steps using catalog IDs only
+                    ▼
+ deterministic claim + hypothesis verification (claims.py, reporting.py)
+        statuses, causal cap, unknown IDs rejected
+                    ▼
+      InvestigationReport schema 1.0 (JSON / Markdown)
+        established_root_cause = null
+```
+
+- **Collection is deterministic.** `scrubbing.py` replaces GitHub/provider tokens, private keys, authorization headers, secret-like assignments and URL credentials with placeholders before storage, reporting or prompts. `collection.py` reads bounded local failure logs and optional telemetry; `github_actions.py` is the only module that knows GitHub REST shapes. It records every failure (expired/missing logs, permission denied, rate limits, oversize, network/server errors) as evidence with a non-`ok` status plus a `collection_issues` entry instead of hiding it, and bounds requests, response sizes, redirects, jobs, logs, diffs, PRs and history. The GitHub token comes from `GITHUB_TOKEN`/`GH_TOKEN`, is sent only as a bearer header to the API origin, is stripped on cross-host redirects, and is scrubbed from all text.
+- **Evidence is immutable.** `evidence.py` defines frozen `EvidenceRecord`s with deterministic content-derived IDs and read-only provenance, deduplicating identical records. `EvidenceCatalog` serializes to JSON and rejects tampered content, IDs or extra fields on load (`from_dict`). Optional `BlobStore` is content-addressed and symlink-safe; without one the CLI keeps bounded inline previews marked `truncated`.
+- **Classification is a transparent rule table.** `classification.py` scores signatures for `dependency`, `test`, `type_check`, `build`, `docker_environment`, `deployment_config`; requires at least two matched signals for a non-unknown category, breaks ties in fixed category order and returns `unknown` when nothing matches. Every result carries matched signals and basis evidence IDs.
+- **Investigation is LLM-assisted, verification deterministic.** `investigate.py` builds an evidence prompt from catalog snippets inside `<untrusted_evidence>` blocks with an instruction to treat them as data. A model can only return a `DraftReport` (`reporting.py`) proposing claims and hypotheses with evidence IDs; `ClaimDraft` forbids status fields. `claims.py` computes evidence validity, source reliability, temporal correlation, causal support, status and confidence. Unknown evidence IDs are rejected; unquoted causal claims never become verified; causal claims are capped at `partially_supported` / `correlated_only` / confidence `<= 0.55`; a cited change after the failure contradicts the claim. `run_deterministic_investigation` makes no model call and always produces an `inconclusive` report.
+- **Reporting is a pure function.** `reporting.py` builds a fixed-order `InvestigationReport` (`schema_version: "1.0"`) with twelve sections: incident summary, workflow information, failure classification, relevant logs, relevant code changes, hypotheses, supporting evidence, verification results, alternative explanations, missing information, next investigation steps and execution metadata. Hypotheses never have `is_established=true`; `summary.established_root_cause` is always `null`. Markdown is rendered only from the JSON model.
+- **Modes and status.** `ExecutionMetadata.transcript_mode` distinguishes `live_model`, `replay`, `deterministic_baseline`, `partial` and `none`. `investigation_status` is `investigated` only with usable failure evidence, an accepted draft, at least one supported claim and terminal reason `ok`; otherwise `inconclusive`. Model, tool, provider and parse failures never raise out of the orchestration; they end in a typed result with an inconclusive report.
+- **Transport and provider separation.** `GitHubClient` accepts an injected transport (used by tests and the benchmark's in-memory `_SyntheticTransport`); provider access stays behind `providers.py`. Neither is coupled to reporting or CLI code. Extension points such as Slack, Datadog, Grafana, OpenTelemetry or runner vendors are not implemented.
+
 ## Grounding, in two stages
 
 1. **Schema validation** (`output.py`): extracts a JSON object from prose or fences and validates it as `IncidentReport`.
@@ -150,6 +183,10 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 
 `evals/runner.py` builds the repository once per run, executes each cassette in isolation, and scores required keywords, exact planted commit/path/symbol, and code-tool evidence. The dataset has four cases: `bad_deploy`, `slow_query`, `disk_full` and `ci_test_failure` (the last uses `Case.source_dir` with the `files` connector). Any failure or stale cassette fails the gate, and the scorecard includes per-case tokens, cost, wall time, step p50/p95 and the memory-precision dimension.
 
+### Structured benchmark
+
+`benchmarks/dataset.json` (66 synthetic labeled cases; generated by `scripts/build_benchmark_dataset.py`) is evaluated by `src/cairn/benchmark.py` through the real collector using an in-memory synthetic GitHub transport. `deterministic_baseline` (default) calls no model; `live_model` (`--live`) is opt-in and refuses mock/replay providers. The dataset is force-included in the wheel as `cairn/_benchmarks/dataset.json`; `default_dataset_path()` resolves `CAIRN_BENCHMARK_DATASET`, then the checkout path, then the packaged copy, then the working directory. `scripts/verify.py` runs the deterministic baseline offline; see [`EVALUATION.md`](EVALUATION.md).
+
 ## Invariants worth preserving
 
 1. `run()` returns; it does not raise for model, tool or provider problems.
@@ -161,6 +198,8 @@ Telemetry (`logs`, `deploys`, `metrics`) comes from a `TelemetrySource`: either 
 7. Deny-by-default: absence from `allowed_tools` means a tool cannot run.
 8. No claim without a quote, no memory without a grounded report, no causal claim without a change.
 9. A saved report re-verifies against its transcript without a model; with a repository, structural causal facts (commit, changed path, token-boundary symbol) are proven against git and a remembered report's hash and index binding must match.
+10. In the structured path an evidence item is immutable after collection, every claim references only catalog evidence IDs, and claim status is set by deterministic code, never by the model.
+11. A causal claim is never `verified`; `established_root_cause` is always null and `root_cause_established` always false. Missing or unusable evidence leads to `inconclusive`, not a guess.
 
 Each invariant has tests under `tests/`. If you change one, change its test and explain why in the commit body.
 
@@ -170,6 +209,7 @@ Each invariant has tests under `tests/`. If you change one, change its test and 
 - **New provider**: implement `complete()` in `providers.py`, keep vendor imports lazy, and wire it into `build_provider`.
 - **New incident scenario**: plant a commit in `fixtures/demo_repo/build.py`, add telemetry in `fixtures/telemetry/`, regenerate cassettes with `scripts/build_cassettes.py`, and add a case to `DATASET` in `evals/runner.py`.
 - **New terminal status**: add it to `Status` in `loop.py`, handle it in `cli.py`, and add a test.
+- **New evidence source**: add normalized collection in a provider-specific module that records failures as non-`ok` evidence with `collection_issues`; keep model access out of collection and add replay/tamper tests.
 
 ## Deliberate non-goals
 

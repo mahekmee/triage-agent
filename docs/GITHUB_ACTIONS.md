@@ -1,0 +1,100 @@
+# GitHub Actions integration
+
+Cairn has two ways to investigate a failed GitHub Actions run:
+
+1. **REST integration (0.3.0):** `cairn github investigate` fetches the failed run directly through the supported GitHub Actions REST API and produces a structured `InvestigationReport`.
+2. **Legacy CLI staging:** stage logs with `gh run view --log-failed` and run `cairn triage --source-dir`, producing the legacy `IncidentReport` verifiable with `cairn verify`.
+
+Neither is a GitHub App, webhook server or hosted service. There is nothing to install on GitHub beyond a workflow file.
+
+## Copy-paste workflow (REST)
+
+Use [`examples/github-actions/investigate-failed-run.yml`](../examples/github-actions/investigate-failed-run.yml). It:
+
+- triggers on `workflow_run` `completed` for your `CI` workflow (`workflows: ["CI"]` must match the workflow's `name:`);
+- runs only for failed completions (`conclusion` not `success`, `skipped` or `cancelled`);
+- requests only `actions: read` and `contents: read`;
+- checks out the repository **default branch** with `fetch-depth: 0` and `persist-credentials: false` (never untrusted PR head code);
+- installs Cairn on Python 3.12;
+- passes `GITHUB_TOKEN: ${{ github.token }}` and the model secrets only to the investigation step;
+- runs `cairn github investigate --event-path "$GITHUB_EVENT_PATH" --repo . --format markdown --save-report ...`, writes the report to the job summary, uploads an artifact with 7-day retention `if: always()`, and propagates a non-zero Cairn exit status in a separate final step.
+
+### Separate workflow vs. in-original-workflow
+
+Keep the investigation in a **separate** `workflow_run` workflow:
+
+- A `workflow_run` workflow runs its definition from the default branch, so a pull request cannot edit the investigation steps before they run.
+- It can only read the failed run. It does not change, re-run or mask the original workflow's failure conclusion.
+- Adding investigation to the CI workflow that produced the failure is not supported by this example: steps after a failed job are skipped unless conditioned on failure, and running untrusted PR code with model secrets is unsafe. The original run would also stop accurately reflecting CI's own state.
+
+If you need the investigation to be visible as a check, keep it as its own workflow/job; its status is separate from the CI run it investigates.
+
+### Permissions and API usage
+
+| Token permission | Why |
+|---|---|
+| `actions: read` | Read the workflow run, its jobs and failed job logs (`GET /repos/{owner}/{repo}/actions/runs/{run_id}`, `/jobs`, `/jobs/{job_id}/logs`). |
+| `contents: read` | Read the head commit, its changed files/diff, recent history and associated pull requests (`/commits/{sha}`, `/commits/{sha}/pulls`, `/commits?sha=...`). |
+| `pull-requests: read` | Not required by the example; associated PR numbers come from the commit-pulls endpoint under `contents: read`. |
+
+The collector uses these documented REST endpoints:
+
+- `GET /repos/{repo}/actions/runs/{run_id}` — workflow run metadata;
+- `GET /repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest` — latest jobs; at most 100 jobs, up to 5 failed jobs have logs fetched;
+- `GET /repos/{repo}/actions/jobs/{job_id}/logs` — failed job logs; up to 2 MiB each, truncated with a marker if larger;
+- `GET /repos/{repo}/commits/{head_sha}` — head commit and up to 25 text-file diffs (patches clipped to 4000 chars, commit message to 2000 chars);
+- `GET /repos/{repo}/commits/{head_sha}/pulls` and `GET /repos/{repo}/pulls/{number}/files` — up to 5 associated PRs, up to 50 files each;
+- `GET /repos/{repo}/commits?sha={head_sha}` — up to 10 recent commits.
+
+Requests are capped at 30 per investigation, JSON responses at 2 MiB, each request has a timeout, and redirects are capped at 3. `GITHUB_API_URL` can point at a GitHub Enterprise Server API origin; it must be HTTPS (or loopback HTTP in tests) with no credentials, query string or fragment. `GITHUB_TOKEN` is preferred over `GH_TOKEN`; an unauthenticated run prints a warning and is subject to GitHub's low anonymous limits.
+
+### Failure handling
+
+Collection never hides a gap. Failures become evidence records with a non-`ok` collection status plus an entry in `collection_issues`:
+
+| Condition | Evidence collection status |
+|---|---|
+| Log expired / `410 Gone` | `expired` |
+| `404` / missing log or object | `missing` |
+| `401` / `403` / insufficient permission | `permission_denied` |
+| `403`/`429` rate limit or secondary limit | `rate_limited` |
+| Response over the size limit (logs are truncated instead) | `truncated` (logs) / `error` |
+| Network, timeout, 5xx, request budget, bad redirect, malformed JSON | `error` |
+
+The investigation still runs on whatever evidence was collected and will be `inconclusive` if usable failure evidence or supported claims are missing. A run metadata fetch failure still returns a collection result with missing `github_run` evidence, so the report explains what could not be retrieved.
+
+### Token and log handling
+
+- The token is read from `GITHUB_TOKEN` or `GH_TOKEN`, sent only as `Authorization: Bearer` to the API origin, and dropped on cross-host redirects. It is never placed in the model prompt, report, stdout/stderr logs or artifacts.
+- All collected text (logs, run names, commit messages, diffs, PR titles/files) is scrubbed before storage: the active token plus known token/key/private-key/header/assignment/URL-credential patterns become `[REDACTED]` placeholders.
+- Logs and diffs are untrusted input. They are bounded, stored as evidence, and included in model prompts only inside `<untrusted_evidence>` blocks with an instruction not to follow instructions inside them.
+- The uploaded artifact contains the scrubbed report and log; review it before widening retention.
+
+### Manual CLI
+
+```bash
+export GITHUB_TOKEN=...
+cairn github investigate --repository owner/repo --run-id RUN_ID --repo . \
+  --save-report report.json --format markdown
+cairn report report.json --format markdown | less
+
+# no model call; deterministic collection + classification only:
+cairn github investigate --repository owner/repo --run-id RUN_ID --deterministic
+
+# from an Actions event payload:
+cairn github investigate --event-path "$GITHUB_EVENT_PATH" --repo .
+```
+
+Exit codes: `0` success (including a valid inconclusive report and a skipped non-failure event), `1` terminal investigation failure, `2` usage/configuration/input error. `--event-path` requires a `workflow_run` event; non-failed conclusions and other actions are skipped with exit code `0`. If both the event and `--repository`/`--run-id` are supplied, they must match.
+
+## Legacy CLI staging example
+
+[`examples/github-actions/failed-workflow-triage.yml`](../examples/github-actions/failed-workflow-triage.yml) is the 0.2.0 path. It does not use Cairn's GitHub API code; it stages the failed job log with `gh run view "${{ github.event.workflow_run.id }}" --log-failed > "$RUNNER_TEMP/cairn-telemetry/logs.txt"` and runs `cairn triage --source-dir "$RUNNER_TEMP/cairn-telemetry" --repo . --save-report report.json --save-transcript transcript.json "$TASK"`, then `cairn verify --report report.json --transcript transcript.json --repo .`. Use it if you need the `IncidentReport` schema and transcript verification. Do not enable write permissions or secrets for untrusted PR code; fork PRs do not receive repository secrets by default.
+
+## Runner compatibility
+
+The examples use standard GitHub-hosted runner features (`runs-on`, `actions/checkout`, `actions/setup-python`, `actions/upload-artifact`, `GITHUB_STEP_SUMMARY`). GitHub Actions-compatible runners such as Blacksmith or WarpBuild work only to the extent they implement those standard Actions features. Cairn has no vendor-specific integration, API or credential, and compatibility with any particular third-party runner has not been tested in this repository.
+
+## What is not tested here
+
+The test suite exercises the client, redirects, auth headers, retry/redirect limits, event parsing, scrubbing and collection against a mocked/synthetic HTTP transport. No workflow in this repository was run against the live GitHub API as part of the test suite, and the example workflow is documentation that is not executed by CI. Validate the permissions and workflow on a test repository before relying on it.

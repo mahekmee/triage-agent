@@ -1,136 +1,102 @@
 # Cairn
 
-> **Cairn is an AI-powered CI failure investigator for developers and platform engineers using GitHub Actions.** When a workflow fails, Cairn collects the job logs, recent commits, changed files and relevant test output, correlates the failure with code changes, checks alternatives, validates the evidence and reports what failed, why it may have failed, which changes are relevant, the supporting evidence and what remains uncertain.
+> **Cairn is an AI-powered CI failure investigator for developers and platform engineers using GitHub Actions.** When a workflow fails, Cairn collects job logs, failed-run metadata, commit diffs and recent history through the GitHub REST API (or a local failure log), normalizes them into immutable evidence, classifies the failure deterministically, and uses an optional model to propose claims and hypotheses that are then verified deterministically against the evidence. It reports what failed, what is verified, what is only a hypothesis, and what remains unknown.
 
 [![CI](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mahekmee/triage-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-198-brightgreen)
+![Tests](https://img.shields.io/badge/tests-377-brightgreen)
 ![Evals](https://img.shields.io/badge/evals-4%2F4-success)
 
-> **Core invariant:** no claim without a quote, no memory without a grounded report, no causal claim without a change.
+> **Core invariant:** no claim without evidence, no memory without a grounded report, no causal claim without a change. A valid quote or a real commit is never treated as proof of causation.
 
-Cairn is a small, dependency-light, read-only harness (runtime dependency: `pydantic`) that you run locally or as a step in GitHub Actions. It does not apply fixes. Every evidence item in its report must quote an exact substring of output from a read-only tool that actually ran, and every causal claim must name a commit, file and symbol that the grounding verifier re-checks against the transcript and (when a repository is supplied) against git.
+Cairn is a small, dependency-light, read-only harness (runtime dependency: `pydantic`) that runs locally or as a workflow step. It never edits files, opens pull requests, commits or runs remediation; it proposes next steps for a human. Every collected evidence item is content-hashed, given a deterministic `ev_…` ID and treated as untrusted text. The structured report separates verified observations from hypotheses and never establishes a root cause automatically.
 
-## 5-second answers
+## What is Cairn?
+
+Cairn is a read-only CLI for investigating failed GitHub Actions workflow runs (or a local failure log) with evidence you can audit.
 
 | Question | Answer |
 |---|---|
 | **What is it?** | An AI-powered CI failure investigator. |
 | **Who is it for?** | Developers and platform engineers using GitHub Actions. |
-| **Why is it different?** | It verifies the evidence behind its conclusions. |
+| **Why is it different?** | It verifies the evidence behind its conclusions, deterministically separates observations from hypotheses, and abstains when evidence is missing. |
 
-Cairn is not a GitHub App and has no hosted service or native GitHub API integration. It integrates with GitHub Actions as a read-only CLI step: stage the failed job log from the run, pass the repository with `--repo` and the staged log directory with `--source-dir`, and receive a grounded report plus a verifiable report/transcript pair.
+There are two paths through the codebase, and both remain supported:
 
-## Product demo (60–90 seconds)
+- **Structured investigation (new in 0.3.0):** `cairn github investigate` pulls a failed run from the GitHub Actions REST API, and `cairn investigate` works from a local failure log. Both collect immutable evidence, classify the failure with a deterministic rule table, optionally run a model for claims and hypotheses, verify those claims deterministically, and emit a stable JSON/Markdown `InvestigationReport` (schema `1.0`).
+- **Grounded triage (0.2.0):** `cairn triage` / `cairn demo` / `cairn verify` / `cairn remember` keep the original agent loop, transcript grounding verifier and approval-gated incident memory.
 
-![Cairn product demo: a failed GitHub Actions test job is investigated offline, producing a report with verified quotes, causal change correlation and stated uncertainties.](ui/assets/cairn-demo.gif)
+Cairn is not a GitHub App, hosted service, database or auto-fixer. It needs no account or backend.
 
-This 64-second demo is a **scripted deterministic offline replay of a synthetic failed-workflow sample** (`fixtures/ci/failed-workflow`), not a live-model recording and not a real GitHub Actions run. Every quote, commit, path, symbol and uncertainty shown is read from an actual `cairn demo` execution and a fresh `verify_report` pass. Reproduce it with `cairn demo` or `python scripts/demo.py`; read the scene-by-scene script, truthfulness notes and regeneration command in [`docs/DEMO.md`](docs/DEMO.md).
+## What problem does it solve?
 
-## Quick start
+A failed GitHub Actions run is spread across a job log, step timings, the commit diff, associated pull requests and recent history. A plausible-looking explanation is easy to generate and hard to trust: an LLM can invent a log line, blame a real commit that merely happens to be nearby, or give a confident answer when the logs have expired.
 
-Requirements: **Python 3.11+**, **git** on `PATH`, and a POSIX or Windows shell. The install step needs network access; the bundled demo runs completely offline and needs no model, API key or network.
+Cairn addresses that directly:
 
-```bash
-pipx install "git+https://github.com/mahekmee/triage-agent.git"
-cairn demo
-```
+1. **Deterministic collection.** `github_actions.py` fetches the run, failed jobs, failed job logs, the head commit diff, associated pull requests and recent history through documented GitHub REST endpoints. Local logs are bounded and read through the same normalizer. Missing or expired logs, permission and rate-limit errors, and oversized responses are recorded as evidence with a non-`ok` collection status and as collection issues instead of being hidden.
+2. **Normalized, immutable evidence.** Every item has a unique `ev_<12 hex>` ID derived from its source and content hash, source type and identifier, timestamp, repository, commit SHA, file path, content or `blob://<sha256>` reference, content hash, collection status and provenance. Records freeze after collection. When a content-addressed `BlobStore` is configured through the Python API, large payloads are stored once and referenced by hash; otherwise the CLI keeps a bounded inline preview and marks it `truncated`.
+3. **Deterministic classification.** A transparent rule table labels the failure as `dependency`, `test`, `type_check`, `build`, `docker_environment`, `deployment_config` or `unknown`, listing matched signals and basis evidence IDs. `unknown` is a first-class answer.
+4. **LLM-assisted, deterministic verification.** With a configured model, the model proposes claims, hypotheses, alternatives and next steps using only catalog evidence IDs. A model cannot supply a verification status. Deterministic code then checks evidence validity, source reliability, temporal ordering and causal support. Causal claims are never `verified`; at best they are `partially_supported` with `correlated_only` support and confidence capped at `0.55`. A cited change timestamped after the failure contradicts the claim.
+5. **Honest report.** The report always sets `summary.established_root_cause` to `null` and `root_cause_established` to `false`, keeps hypotheses labelled as hypotheses, lists missing information and separates verified observations from speculation. If no usable failure log or no supported claim exists, the status is `inconclusive`.
 
-No `pipx`? Use `python -m pip install --user "git+https://github.com/mahekmee/triage-agent.git"` instead. Both install the `cairn` command; the editable clone workflow below is for development.
+## Example investigation
 
-`cairn demo` builds the deterministic demo repository locally, reads the synthetic failed `ci / test (3.12)` job log through the read-only `files` connector, replays the scripted `ci_test_failure` cassette, runs the grounding verifier and prints the report. Add `--repo .demo-repo` to keep the generated repository, or `--format json`, `--quiet`, `--save-report report.json` and `--save-transcript transcript.json` to script it. Use `python scripts/demo.py` from a clone for the same run.
-
-The [example report](#example-report) below is the exact Markdown output of `cairn demo --quiet --format markdown`. The example has four verified evidence quotes, names a causal change and states two uncertainties instead of guessing past gaps in the sample data.
-
-### Install from a clone (for development)
+The real command below runs offline against the bundled synthetic failed-workflow log; `--deterministic` calls no model, so the report is intentionally `inconclusive` and says so:
 
 ```bash
-git clone https://github.com/mahekmee/triage-agent.git
-cd triage-agent
-python -m venv .venv
-# macOS/Linux: source .venv/bin/activate
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
-python scripts/verify.py   # lint, tests, generated UI data check, eval gate (all offline)
+cairn investigate --repo . --failure fixtures/ci/failed-workflow/logs.txt --deterministic
 ```
 
-Expected eval gate shape (deterministic counts; wall time varies):
+```markdown
+# Cairn CI failure investigation report
 
-```text
-case            status             pass  steps tok in/out  cost     wall_ms  missing
-------------------------------------------------------------------------------------------
-bad_deploy      ok                 True  6     700/180     $0.0000  541.0    -
-slow_query      ok                 True  6     700/180     $0.0000  576.2    -
-disk_full       ok                 True  6     700/180     $0.0000  534.7    -
-ci_test_failure ok                 True  6     700/180     $0.0000  527.9    -
-------------------------------------------------------------------------------------------
-steps p50=6 p95=6  tokens=2800/720  cost=$0.0000  memory=4/4
-PASSED 4/4  (100%)
+**Status:** inconclusive
+**Established root cause:** not established (hypotheses are never promoted to root cause by this report)
+**Failure category:** Test failure (`test`)
+**Confidence:** 0.00
+**Repository:** triage-agent
+**Commit:** —
+**Report schema:** 1.0 · **Mode:** deterministic_baseline (no live model used)
+
+## 1. Incident summary
+
+**Test failure in triage-agent**
+
+Deterministic analysis classified the failure as test failure; no model-verified claim was produced.
+Investigation status is inconclusive (deterministic_baseline).
+
+## 3. Failure classification
+
+Classification is a deterministic rule-table result computed from collected log evidence, not model output.
+
+- **Category:** `test` — Test failure
+- **Secondary candidates:** `docker_environment`
+- **Rule confidence:** 0.80
+- **Matched signals:** test: pytest failed test lines; test: pytest runner
+- **Basis evidence:** `ev_823b7619e13b`
+
+## 5. Relevant code changes
+
+_No code-change evidence was collected or referenced._
+
+## 6. Hypotheses (not established root cause)
+
+_No verified or proposed hypotheses are available._
+
+## 10. Missing information
+
+- [workflow] Deterministic baseline mode: no model was invoked, so there are no model-proposed
+  claims or hypotheses.
+...
 ```
 
-More detail: [`docs/QUICKSTART.md`](docs/QUICKSTART.md) for the first run, [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for live model configuration and [`docs/DATA.md`](docs/DATA.md) for the data-flow and privacy model.
+The full report has twelve sections in a fixed order: incident summary, workflow information, failure classification, relevant logs, relevant code changes, hypotheses, supporting evidence, claim verification results, alternative explanations, missing information, next investigation steps and execution metadata. The same report is available as stable JSON with `--format json`, or re-rendered later with `cairn report report.json --format markdown`. When a model is configured (without `--deterministic`), `investigation_status` becomes `investigated` only when there is usable failure evidence, an accepted draft, at least one supported claim and a clean terminal reason; otherwise it stays `inconclusive`.
 
-## Use it in GitHub Actions
+### Legacy grounded report (`cairn demo`)
 
-The recommended integration is plain CLI steps in a workflow triggered by `workflow_run` after your CI workflow fails. There is no Cairn GitHub App, webhook service or API integration to install. The complete copy-paste example is [`examples/github-actions/failed-workflow-triage.yml`](examples/github-actions/failed-workflow-triage.yml); its essential steps are:
-
-```yaml
-permissions:
-  actions: read      # read the failed run's logs with gh
-  contents: read
-  pull-requests: write  # only if you also post the report as a comment
-
-steps:
-  - uses: actions/checkout@v4
-    with:
-      ref: ${{ github.event.workflow_run.head_sha }}
-      fetch-depth: 0   # recent_changes / show_change / pickaxe need history
-
-  - name: Stage the failed job log
-    env:
-      GH_TOKEN: ${{ github.token }}
-    run: |
-      mkdir -p "$RUNNER_TEMP/cairn-telemetry"
-      gh run view "${{ github.event.workflow_run.id }}" --log-failed \
-        > "$RUNNER_TEMP/cairn-telemetry/logs.txt"
-      test -s "$RUNNER_TEMP/cairn-telemetry/logs.txt"
-
-  - name: Investigate with Cairn
-    env:
-      CAIRN_PROVIDER: anthropic
-      CAIRN_MODEL: claude-sonnet-4-5
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      TASK: >-
-        GitHub Actions workflow `${{ github.event.workflow_run.name }}` failed
-        on branch `${{ github.event.workflow_run.head_branch }}`. Investigate
-        the likely cause and correlate it with recent changes.
-    run: |
-      cairn triage --quiet --format markdown --repo . --memory-dir incidents \
-        --source-dir "$RUNNER_TEMP/cairn-telemetry" \
-        --save-report report.json --save-transcript transcript.json "$TASK" > report.md
-      cairn verify --report report.json --transcript transcript.json --repo .
-```
-
-Important details about this example:
-
-- **Logs come from the GitHub CLI.** `gh run view <id> --log-failed` writes the failed job log to a directory outside the repository checkout (`$RUNNER_TEMP/cairn-telemetry`), which Cairn reads through the read-only `files` connector. The example does not use any private GitHub API from Cairn itself.
-- **The repository is checked out at the failed commit** with full history so git tools and the structural verifier can see the code and commits.
-- **A live investigation needs a model secret**, for example `ANTHROPIC_API_KEY` or `CAIRN_API_KEY` plus `CAIRN_BASE_URL` and `CAIRN_MODEL` for an OpenAI-compatible endpoint. Fork pull requests do not receive repository secrets by default; run the example from a trusted `workflow_run` context and do not add write permissions or secrets to untrusted code. See [`docs/PROVIDERS.md`](docs/PROVIDERS.md).
-- **The failed log is untrusted input.** Prompt-injection risk remains in scope; Cairn is read-only and bounds/truncates output, but keep a human review step before acting on a report.
-- **Pin GitHub Actions and the package source** to commit SHAs or a tag you trust in production workflows. The example uses version tags for readability.
-- `--memory-dir incidents` is optional; incident memory only gets written by a separate, explicitly approved `cairn remember` step.
-
-Short version of the four-step journey:
-
-1. A GitHub Actions workflow fails.
-2. Cairn collects context: job logs, recent commits, changed files and relevant test output.
-3. Cairn investigates: identifies the likely cause, correlates code changes, checks alternatives and validates the evidence.
-4. The engineer receives a report: what failed, why it may have failed, the relevant changes, supporting evidence and what remains uncertain — marked evidence-verified.
-
-## Example report
-
-This is the real output of `cairn demo --quiet --format markdown`. It comes from the synthetic failed-workflow sample (`fixtures/ci/failed-workflow/logs.txt`) and the deterministic demo repository; see the honesty note under [Benchmark and evals](#benchmark-and-evals).
+`cairn demo` remains the offline 0.2.0 path: it builds the deterministic demo repository, replays the scripted `ci_test_failure` cassette through the real read-only tools and runs the transcript grounding verifier. This is its real Markdown output:
 
 ```markdown
 🚨 **INCIDENT REPORT**
@@ -169,99 +135,154 @@ Update ops/logrotate.conf to cover /data/ingest/logs (or roll back commit 4fd97a
 *Waiting for human review and approval before executing.*
 ```
 
-The `read_file` evidence item has no `ref` because the recorded tool output contains only file contents, with no filename or line number; the verifier would reject an invented `path:line` ref. The report says what remains uncertain — jobs and runner metrics that were not in the synthetic log excerpt — instead of inventing certainty. `--save-report` and `--save-transcript` keep both sides of verification so the report can be re-checked later.
+This legacy report is a scripted replay of a synthetic sample; it is not a live-model recording or a real Actions run. Its quotes are verified against the recorded transcript by `cairn verify`. See [`docs/EVIDENCE.md`](docs/EVIDENCE.md) for the legacy schema, verifier rules and tamper walkthrough.
 
-## How evidence verification works
+## Product demo (60–90 seconds)
 
-Cairn validates twice: the `IncidentReport` Pydantic schema proves the report is well-formed, then `src/cairn/verify.py` proves it is faithful to the transcript. A run only reaches status `ok` after the verifier passes; schema or grounding errors are fed back to the model for a bounded retry (at most twice), otherwise the run ends with a first-class failure status instead of returning an unproven report.
+![Cairn product demo: a failed GitHub Actions test job is investigated offline, producing a report with verified quotes, causal change correlation and stated uncertainties.](ui/assets/cairn-demo.gif)
 
-The verifier checks:
+This 64-second demo is a **scripted deterministic offline replay of a synthetic failed-workflow sample** (`fixtures/ci/failed-workflow`), not a live-model recording and not a real GitHub Actions run. Every quote, commit, path, symbol and uncertainty shown is read from an actual `cairn demo` execution and a fresh `verify_report` pass. Reproduce it with `cairn demo` or `python scripts/demo.py`; read the scene-by-scene script, truthfulness notes and regeneration command in [`docs/DEMO.md`](docs/DEMO.md).
 
-1. **Sources are real.** Every `evidence[].source` is the exact name of a tool that was called successfully in this run. Failed or denied tool calls never count.
-2. **Quotes are verbatim.** Every `evidence[].quote` is a meaningful (minimum length) exact substring of that tool's recorded result — case and whitespace preserved, no paraphrase. If `ref` is supplied, it must also appear in that tool's output.
-3. **Causal claims are anchored.** If `causal_change` is set, the commit must be a 7–40 hex SHA returned by a code tool; at least one evidence item must come from a code tool; path and symbol must appear in that output; any commit SHA cited in `root_cause` must match `causal_change.commit`; and with `--repo`, git proves the commit exists, changed the named path and contains the symbol at token boundaries.
-4. **Memory citations are real.** If `past_context` is set, it must name an incident note that was supplied to the model for this run.
-5. **Uncertainties are structured.** The optional `uncertainties` list (up to 10 short items) is validated by the schema and rendered before the proposed action; it is not proof of truth, so report limitations stay visible to the reviewer.
+## Quick start
 
-Re-verify a saved report at any time, offline:
+Requirements: **Python 3.11+**, **git** on `PATH`, and a POSIX or Windows shell. Installing needs network access; the bundled demo, deterministic investigation and benchmark run offline with no model, API key or network.
 
 ```bash
-cairn demo --repo .demo-repo \
-  --save-report report.json --save-transcript transcript.json --quiet
-
-cairn verify --report report.json --transcript transcript.json --repo .demo-repo
-# PASS: report is grounded in the transcript
-
-cairn verify --report report.json --transcript transcript.json \
-  --repo .demo-repo --format json
-# {"ok": true, "errors": []}
+pipx install "git+https://github.com/mahekmee/triage-agent.git"
+cairn demo                                                  # offline grounded triage demo
+cairn investigate --repo . --failure ./failure.log --deterministic
+cairn benchmark run                                         # 66-case synthetic baseline
 ```
 
-`cairn demo` uses the bundled sample; `cairn triage --save-report ... --save-transcript ...` records the same pair for any investigation. Editing a quote so it is no longer a verbatim substring makes `cairn verify` exit `1` and print the failing grounding error. Exit codes are `0` pass, `1` rejected, `2` invalid input. The full rules, tamper walkthrough and limits are in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
+No `pipx`? Use `python -m pip install --user "git+https://github.com/mahekmee/triage-agent.git"` or `pip install "git+https://github.com/mahekmee/triage-agent.git"`. The package is not yet published on PyPI.
 
-## Privacy and security
+For a real GitHub Actions failure with credentials configured:
 
-- **Local by default.** Alerts, telemetry, reports, transcripts, cassettes and incident memory stay wherever you point Cairn on disk. `cairn demo`, tests, evals and `--replay` make no network calls. There is no hosted account, server or vector database.
-- **Network only when you configure it.** A live `triage` run sends the task, retrieved memory, tool schemas and bounded tool results to the model endpoint you choose: Anthropic or an HTTPS OpenAI-compatible endpoint (loopback HTTP is allowed for local models). API keys are read from environment variables only; `.env` is never auto-loaded.
-- **Read-only and bounded by construction.** Cairn proposes `suggested_fix`; it does not edit files, open PRs or execute remediation. `run_cmd` is off by default and requires `CAIRN_ALLOW_RUN_CMD=1` plus an argv allowlist. Git helpers use a scrubbed environment, literal pathspecs, timeouts and output caps; reads, telemetry, memory, provider responses and CLI inputs are size-bounded.
-- **Prompt injection remains in scope.** Logs, diffs and repository files are untrusted data. Grounding verification, bounded outputs and the absence of remediation tools limit blast radius, but a human should review reports before acting.
-- **Static site.** The optional demo in [`ui/`](ui/) ships a strict Content-Security-Policy (`default-src 'none'; connect-src 'none'`), no inline scripts/styles/handlers, no cookies, analytics or external requests, and renders generated content with `textContent`.
-
-Read [`docs/DATA.md`](docs/DATA.md) for the complete data-flow table and telemetry inputs, [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for provider setup, [`SECURITY.md`](SECURITY.md) for the threat model and `ui/privacy.html` for the static site's privacy page. Report vulnerabilities privately via the repository's Security Advisories tab, not a public issue.
-
-## Architecture
-
-```text
-task (CI failure description)
-      │
-      ▼
-load Settings ──► Policy + ToolRegistry + Trace + approved memory retrieval
-      │
-      ▼
-┌─ bounded agent loop ────────────────────────────────────────────────────┐
-│ budget check → compact if over budget → provider.complete                │
-│   ├─ tool_use → read-only tool dispatch (timeout, truncation, sandbox)   │
-│   ├─ end_turn → schema validation → grounding verifier (verify.py)       │
-│   └─ failure  → feedback retry (bounded), then terminal status           │
-└──────────────────────────────────────────────────────────────────────────┘
-      │
-      ▼
-grounded IncidentReport (JSON/Markdown) + optional transcript
-      │
-      ▼ (separate, explicit human approval)
-incidents/INC-NNN.md ── revalidated against git and the derived index
+```bash
+export GITHUB_TOKEN=...          # actions: read, contents: read
+export CAIRN_PROVIDER=anthropic
+export CAIRN_MODEL=claude-sonnet-4-5
+export ANTHROPIC_API_KEY=...
+cairn github investigate --repository owner/repo --run-id 123456789 \
+  --repo /path/to/checkout --save-report report.json
 ```
 
-| Module | Responsibility |
-|---|---|
-| `src/cairn/cli.py` | Verbs: `triage`, `verify`, `remember`, `memory`, `forget`, `bench`, `demo` |
-| `src/cairn/loop.py` | Bounded agent loop, retries, validation/verification integration |
-| `src/cairn/output.py` | `IncidentReport` schema including `analysis`, `evidence`, `causal_change`, `past_context` and `uncertainties` |
-| `src/cairn/verify.py` | Transcript grounding verifier, transcript serialization, structural git checks |
-| `src/cairn/tools.py`, `src/cairn/codeintel.py` | Tool schemas, deny-by-default dispatch, read-only git helpers |
-| `src/cairn/telemetry.py` | JSON fixture and zero-dependency `files` connector (`--source-dir`) |
-| `src/cairn/memory.py` | Signature retrieval, approval-gated writes, index, revalidation, `forget` |
-| `src/cairn/config.py`, `guardrails.py` | Environment settings, sandbox policy, budgets |
-| `src/cairn/providers.py` | Mock/replay/record, Anthropic and OpenAI-compatible adapters |
-| `src/cairn/demo.py`, `scripts/demo.py` | Offline CI-failure sample driven through the real loop and tools |
-| `src/cairn/context.py`, `tracing.py`, `formatters.py` | Deterministic compaction, trace events, Markdown rendering |
-| `scripts/` | Cassette, UI-data and demo-media generators; reproducible `verify.py` |
-| `fixtures/` | Deterministic demo repo, telemetry fixtures, memory fixture and `ci/failed-workflow` sample |
-| `evals/` | Four scripted benchmark cases, scorer, scorecard and gate |
-| `ui/` | Static demo with browser verifier mirror, generated `data.js`, demo GIF and privacy page |
+### Install from a clone (for development)
 
-Read-only tools: `query_logs`, `list_deploys`, `get_metric` (telemetry); `read_file`, `search_code`, `recent_changes`, `show_change`, `pickaxe`, `blame` (repository). `run_cmd` is disabled by default and flagged/allowlisted when enabled.
+```bash
+git clone https://github.com/mahekmee/triage-agent.git
+cd triage-agent
+python -m venv .venv
+# macOS/Linux: source .venv/bin/activate
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+python scripts/verify.py   # lint, tests, UI-data check, eval gate and benchmark smoke (offline)
+```
 
-### CLI reference
+More detail: [`docs/QUICKSTART.md`](docs/QUICKSTART.md) for the first run, [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for live model configuration and [`docs/DATA.md`](docs/DATA.md) for the data-flow and privacy model.
+
+## Installation
+
+- **Python 3.11+** (CI runs 3.11 and 3.12; the Actions examples use 3.12).
+- **git** on `PATH` for read-only repository tools and `cairn demo`.
+- Runtime dependency: `pydantic` only. The optional Anthropic adapter needs `pip install "cairn-agent[anthropic]"` (from a checkout: `pip install -e ".[anthropic]"`).
+- Install from the repository URL with `pipx` or `pip`; the console command is `cairn`. From a clone, `pip install -e ".[dev]"` installs test and lint tools.
+- The wheel bundles the offline demo assets and the synthetic benchmark dataset (`cairn/_demo/` and `cairn/_benchmarks/dataset.json`), so `cairn demo` and `cairn benchmark run` work from an installed package.
+
+## GitHub Actions integration
+
+Cairn supports two examples. The new one uses Cairn's own GitHub Actions REST integration; the older one stages logs with the GitHub CLI.
+
+### 1. REST integration (recommended): `examples/github-actions/investigate-failed-run.yml`
+
+The complete copy-paste workflow is [`examples/github-actions/investigate-failed-run.yml`](examples/github-actions/investigate-failed-run.yml). It is a **separate** workflow triggered by `workflow_run` for your `CI` workflow:
+
+```yaml
+on:
+  workflow_run:
+    workflows: ["CI"]   # must match the name of your CI workflow
+    types: [completed]
+
+permissions:
+  actions: read         # run metadata + failed job logs
+  contents: read        # commit, diff, history, associated PRs via commit-pulls
+
+jobs:
+  investigate:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "git+https://github.com/mahekmee/triage-agent.git"
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CAIRN_PROVIDER: anthropic
+          CAIRN_MODEL: claude-sonnet-4-5
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          cairn github investigate --event-path "$GITHUB_EVENT_PATH" \
+            --repo . --format markdown \
+            --save-report cairn-out/investigation-report.json \
+            > cairn-out/investigation-report.md
+```
+
+The real example adds a step summary, artifact upload (`if: always()`, 7-day retention) and status propagation so an investigation failure is visible. It does not mask or alter the original failed run.
+
+**Separate workflow vs. in-original-workflow.** Keep this as a separate `workflow_run` workflow. Investigating inside your CI workflow would either be skipped when the job fails or force you to ignore the failed conclusion, and it would run potentially untrusted pull-request code with model secrets. The separate workflow runs its definition from the default branch, checks out the default branch (not PR head code), and only reads the failed run.
+
+**Permissions and token handling.** The workflow requests only `actions: read` and `contents: read`. Associated pull requests are read from the commit-pulls endpoint using `contents: read`. `GITHUB_TOKEN` is passed only to Cairn's collector; Cairn sends it as a bearer header only to the configured HTTPS API origin, strips it on cross-host redirects, never puts it in the model prompt, and scrubs it (plus common secret patterns) from logs and evidence before storage or reporting. Requests and response sizes are bounded, redirects are capped at three, and missing/expired logs, permission errors, rate limits and API failures become non-`ok` evidence plus collection issues rather than silent gaps. The token is never written to reports, logs or artifacts.
+
+**What the collector fetches:** the workflow run, latest jobs, failed job logs, the head commit's diff, associated pull requests (and their file lists) and recent commit history. Each becomes normalized evidence (`github_run`, `github_job`, `github_log`, `github_commit`, `github_diff`, `github_pr`, `github_history`). See [`docs/GITHUB_ACTIONS.md`](docs/GITHUB_ACTIONS.md) for the endpoints, limits and failure mapping.
+
+**Manual equivalent:**
+
+```bash
+export GITHUB_TOKEN=...
+cairn github investigate --repository owner/repo --run-id RUN_ID --repo . --save-report report.json
+# offline classification only, no model call:
+cairn github investigate --repository owner/repo --run-id RUN_ID --deterministic
+```
+
+When `--event-path` is given (or `GITHUB_EVENT_NAME=workflow_run` with `GITHUB_EVENT_PATH`), only failed completions are investigated; other event types or non-failed conclusions are skipped with exit code `0`. `--repository`/`--run-id` must match the event if both are supplied.
+
+### 2. Legacy CLI staging: `examples/github-actions/failed-workflow-triage.yml`
+
+The 0.2.0 example remains available in [`examples/github-actions/failed-workflow-triage.yml`](examples/github-actions/failed-workflow-triage.yml). It stages the failed job log with `gh run view <run-id> --log-failed > "$RUNNER_TEMP/cairn-telemetry/logs.txt"` and runs `cairn triage --quiet --format markdown --repo . --source-dir "$RUNNER_TEMP/cairn-telemetry" --save-report report.json --save-transcript transcript.json "$TASK"`, then `cairn verify --report report.json --transcript transcript.json --repo .`. Use it if you want the legacy `IncidentReport` schema and transcript verification. Its header explains that it differs from the REST example.
+
+### Runner compatibility
+
+Blacksmith, WarpBuild and other GitHub Actions-compatible runners work only through standard Actions compatibility: the examples use ordinary `runs-on`, checkout, Python setup and artifact steps. There is no vendor-specific integration, API or credential. Cairn is not a GitHub App and does not need a webhook server.
+
+## CLI usage
 
 ```text
+cairn investigate --failure PATH [--repo PATH] [--fixture PATH | --source-dir PATH]
+                  [--format markdown|json] [--save-report PATH] [--quiet]
+                  [--deterministic | --replay PATH]
+cairn github investigate [--repository OWNER/REPO] [--run-id RUN_ID]
+                         [--event-path PATH] [--repo PATH] [--fixture PATH | --source-dir PATH]
+                         [--format markdown|json] [--save-report PATH] [--quiet]
+                         [--deterministic | --replay PATH]
+cairn report [JSON_PATH|-] [--format markdown|json] [--output PATH] [--quiet]
+cairn benchmark run [--format text|json] [--output PATH] [--dataset PATH]
+                    [--category CATEGORY] [--case CASE_ID] [--live] [--quiet]
+cairn demo [--repo PATH] [--format json|markdown] [--quiet]
+           [--save-report PATH] [--save-transcript PATH]
 cairn triage <task...> [--repo PATH] [--fixture PATH | --source-dir PATH]
                        [--memory-dir PATH] [--format json|markdown] [--quiet]
                        [--replay PATH | --record PATH]
                        [--save-report PATH] [--save-transcript PATH]
 cairn verify --report FILE --transcript FILE [--repo PATH] [--format text|json]
-cairn demo [--repo PATH] [--format json|markdown] [--quiet]
-           [--save-report PATH] [--save-transcript PATH]
 cairn remember --report FILE --approved-by NAME [--resolution TEXT]
                [--repo PATH] [--memory-dir PATH]
 cairn memory [query...] [--verify] [--why] [--repo PATH] [--memory-dir PATH]
@@ -269,34 +290,125 @@ cairn forget <INC-NNN> [--memory-dir PATH]
 cairn bench
 ```
 
-`cairn "<task>"` is a convenience alias for `cairn triage "<task>"`. `--quiet` prints only the report on stdout (Markdown by default; pure JSON with `--format json`) and sends diagnostics to stderr. `--fixture` loads one JSON telemetry file; `--source-dir` loads a directory with `logs.txt`/`*.log`, `deploys.json|jsonl`, and `metrics.json` or `metrics/<name>.json|csv`. `cairn remember` requires an explicit non-blank approver, refuses overwrites and blameful/identifying language, embeds the canonical report and report SHA-256, and revalidates the causal change against git; `cairn memory --verify` re-checks stored notes, embedded reports and `index.jsonl`; `cairn forget INC-NNN` deletes one note and refreshes the index.
+- **`cairn investigate`** reads a bounded local failure log (`--failure`), optionally adds telemetry (`--fixture`/`--source-dir`) and read-only repository tools (`--repo`), collects immutable evidence, classifies it, and emits the structured report. Without `--deterministic` or `--replay`, it uses the configured model provider.
+- **`cairn github investigate`** collects from the GitHub Actions REST API, then runs the same structured path. It requires a token from `GITHUB_TOKEN`/`GH_TOKEN` (unauthenticated use is announced on stderr and is subject to GitHub's low anonymous limits).
+- **`cairn report`** renders a saved `InvestigationReport` JSON as Markdown or canonical JSON without re-investigating; input may be `-` for stdin.
+- **`cairn benchmark run`** runs the 66-case synthetic benchmark. `--format json --output results.json` writes machine-readable metrics; `--category` and `--case` filter; `--live` opts into live-model evaluation (needs a configured provider and costs tokens).
+- **`cairn demo`**, **`cairn triage`**, **`cairn verify`**, **`cairn remember`**, **`cairn memory`**, **`cairn forget`** and **`cairn bench`** are the 0.2.0 verbs and keep their behavior. `cairn "<task>"` is a convenience alias for `cairn triage`.
+- `--quiet` suppresses progress on stderr. `--save-report` writes JSON (structured `InvestigationReport` for the new verbs, `IncidentReport` for `triage`/`demo`).
+- **Exit codes:** `0` success (including a valid `inconclusive` structured report and a skipped non-failure event), `1` terminal failure (provider/configuration failure during investigation, invalid/ungrounded output, budget exhausted, stale cassette, or rejected verification), `2` usage, invalid input or missing configuration. `benchmark run` returns `0` when the run completes, including a baseline; live mode refuses mock/replay providers.
+- **Replay:** `--replay CASSETTE` runs without a live model; it is for recorded replies, not for presenting scripted output as live accuracy.
 
-### Configuration
+## Configuration
 
-All settings are environment variables; `.env.example` documents them and `.env` is not auto-loaded. Common ones: `CAIRN_PROVIDER` (`anthropic` or `openai-compatible`), `CAIRN_MODEL`, `CAIRN_BASE_URL`, `CAIRN_API_KEY`, `ANTHROPIC_API_KEY`, `CAIRN_REPO`, `CAIRN_FIXTURE`, `CAIRN_SOURCE_DIR`, `CAIRN_MEMORY_DIR`, `CAIRN_ALLOWED_TOOLS`, `CAIRN_MAX_STEPS`, `CAIRN_MAX_COST_USD`, `CAIRN_TOOL_TIMEOUT_S`, `CAIRN_PRICE_INPUT_PER_M`, `CAIRN_PRICE_OUTPUT_PER_M`. There is no implicit mock or canned report: a live run needs a configured provider or `--replay`. The `mock` provider is test-only.
+All settings are environment variables. `.env` is never auto-loaded; `.env.example` is a reference only.
 
-### Benchmark and evals
+| Variable | Purpose |
+|---|---|
+| `CAIRN_PROVIDER` | Live provider: `anthropic` or `openai-compatible`. Empty means none configured. `mock` is test-only. |
+| `CAIRN_MODEL` | Model name for the configured provider. |
+| `CAIRN_BASE_URL` | Base URL for an OpenAI-compatible endpoint (loopback HTTP allowed; HTTPS elsewhere). |
+| `CAIRN_API_KEY` | API key for an OpenAI-compatible endpoint (may be blank for local Ollama). |
+| `ANTHROPIC_API_KEY` | API key for the Anthropic provider. |
+| `CAIRN_ALLOW_INSECURE_HTTP` | Set to `1` to explicitly allow plain HTTP to a trusted non-loopback endpoint. |
+| `CAIRN_REPO` | Default repository root (`--repo` overrides; default `.`). |
+| `CAIRN_FIXTURE` / `CAIRN_SOURCE_DIR` | Default telemetry fixture or directory (`--fixture`/`--source-dir` override). |
+| `CAIRN_MEMORY_DIR` | Incident memory directory (default `incidents`). |
+| `CAIRN_ALLOWED_TOOLS` | Comma-separated allowlist of read-only tools; tools absent from it are never advertised or dispatchable. |
+| `CAIRN_ALLOW_RUN_CMD` | Set to `1` to enable the disabled-by-default `run_cmd` tool (argv allowlist, no shell). Treat as a risk decision. |
+| `CAIRN_MAX_STEPS`, `CAIRN_MAX_COST_USD`, `CAIRN_TOOL_TIMEOUT_S` | Budget and timeout bounds. |
+| `CAIRN_PRICE_INPUT_PER_M`, `CAIRN_PRICE_OUTPUT_PER_M` | Optional token pricing for cost reporting. |
+| `CAIRN_BENCHMARK_DATASET` | Override path to a benchmark dataset JSON. |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Read token for the GitHub REST collector (only `GITHUB_TOKEN` is used by the Actions example). |
+| `GITHUB_API_URL` | GitHub REST API origin (default `https://api.github.com`). |
+| `GITHUB_EVENT_PATH`, `GITHUB_EVENT_NAME`, `GITHUB_REPOSITORY` | Standard Actions context used by `--event-path`/auto-detection. |
 
-The bundled eval has **four** cases: three planted regressions in the deterministic demo repository (`bad_deploy`, `slow_query`, `disk_full`) plus the synthetic failed-workflow sample (`ci_test_failure`). Each asserts status `ok`, required keywords, exact planted commit/path/symbol, code-tool evidence and the expected memory decision (only `disk_full` cites its supplied prior note). The gate requires 4/4.
+## Supported providers
 
-**Honesty note:** the committed cassettes in `evals/cassettes/` are **deterministic scripted benchmarks against real read-only tools, not live-model recordings**. `scripts/build_cassettes.py` drives scripted tool calls, asserts quotes exist and records request hashes so prompt, schema, telemetry or memory drift surfaces as `cassette_stale`. The dataset is intentionally small (four cases); use `--record` and add cases before making broad accuracy claims. `cairn demo` and the static UI use the same scripted replay and label it as such. Regenerate cassettes with `python scripts/build_cassettes.py` after changing prompts, tools, telemetry or memory inputs.
+- **Anthropic** (`CAIRN_PROVIDER=anthropic`), optional `anthropic` SDK extra.
+- **OpenAI-compatible** (`CAIRN_PROVIDER=openai-compatible`): any `POST /v1/chat/completions` endpoint, local (Ollama, vLLM, LM Studio) or hosted.
+- **Deterministic baseline** (`--deterministic`): no model is called; the structured report contains collected evidence and deterministic classification only.
+- **Replay** (`--replay CASSETTE`): deterministic transcript reply, offline.
+- **Record** (`--record CASSETTE` on `cairn triage`): wraps a live provider and verifies the saved cassette replays identically.
+- **Mock** is test-only and refused by live benchmark mode and record.
 
-## Contributing
+Model providers are separate from evidence sources. GitHub Actions REST ingestion is implemented in `src/cairn/github_actions.py`; no other CI provider is built in. Future extension points (Slack, Datadog, Grafana, OpenTelemetry, Blacksmith/WarpBuild integrations, team memory, hosted services) are not implemented; see [`ROADMAP.md`](ROADMAP.md). See [`docs/PROVIDERS.md`](docs/PROVIDERS.md) for URL rules, timeouts, retries and budgets.
 
-Development setup is above. Before opening a PR, run the same checks the repo uses:
+## Evidence verification
+
+Cairn verifies in two different ways, and neither proves causation on its own.
+
+**1. Structured path (`evidence.py`, `claims.py`, `reporting.py`)**
+
+- Every evidence item has a deterministic ID, source type, source identifier, timestamp, repository, commit SHA, file path, content or safe `blob://` reference, content hash, collection status and provenance. IDs are content-derived; tampering with content or IDs is rejected when loading a catalog, and the model receives only catalog IDs.
+- Claim drafts cannot set status fields; status is computed by Cairn. Unknown evidence IDs make a claim `unsupported` (they are counted and never silently ignored). Evidence with collection status other than `ok`/`truncated` is unusable. Supplied quotes are checked verbatim against stored evidence.
+- Claim statuses are `verified`, `partially_supported`, `unsupported` and `inconclusive`. A model-proposed status is rejected.
+- **Causal claims are never verified.** With usable failure evidence and usable change evidence they are capped at `partially_supported`, causal support `correlated_only`, confidence at most `0.55`. A change timestamped after the failure makes the claim `unsupported`/`contradicted`. Log-only causal claims are `inconclusive`.
+- Hypotheses are derived from claims and are never marked established; `is_established` is always false and `established_root_cause` is always `null`. Missing information and alternative explanations are explicit report sections.
+- A structured report is `investigated` only with usable failure evidence, an accepted draft, at least one supported claim and terminal reason `ok`; otherwise it is `inconclusive`. `--deterministic` always produces an `inconclusive` report.
+- Reports are pure functions of (collection, classification, claims, draft): fixed field order, stable content, canonical JSON with `cairn report` and Markdown rendered only from the JSON model.
+
+**2. Legacy grounding path (`verify.py`)**
+
+`cairn demo` / `cairn triage` validate the `IncidentReport` schema and then check every claim against the transcript of successful read-only tool outputs: sources must be tools that actually ran, quotes must be verbatim substrings, causal commits/paths/symbols must come from code-tool output and (with `--repo`) be re-checked against git, and memory citations must reference supplied notes. `cairn verify --report report.json --transcript transcript.json [--repo PATH] [--format json]` re-runs this offline (`0` pass, `1` rejected, `2` invalid input). Tampering a quote fails verification; see [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
+
+## Security and privacy
+
+- **Local-first, no hosted service.** Cairn has no account, backend, database, vector store, telemetry endpoint or update check. `cairn demo`, `--deterministic`, `--replay`, tests, the static UI data check and the benchmark baseline make no network calls.
+- **Network only when you ask.** `cairn github investigate` talks only to the configured GitHub REST origin (`https://api.github.com` by default). A live model run sends the task, fixed instructions, bounded scrubbed evidence snippets and tool results to the endpoint you configure. If data must not leave your network, use a local OpenAI-compatible endpoint. See [`docs/DATA.md`](docs/DATA.md) for exactly what leaves the machine.
+- **Untrusted input and prompt injection.** Logs, diffs, repository files and PR metadata are attacker-controllable. Evidence is included in explicit `<untrusted_evidence>` blocks with an instruction never to follow instructions found inside it; values are scrubbed and bounded. The model cannot run arbitrary commands: tools are read-only, deny-by-default allowlisted and `run_cmd` is off unless explicitly enabled. Incident memory writes require approval. These controls reduce blast radius, not eliminate prompt-injection risk; keep a human review step.
+- **Secrets.** API keys and tokens are read from environment variables only. `GITHUB_TOKEN`/`GH_TOKEN` goes only in an `Authorization` header to the GitHub API origin; redirects are limited to three, must be HTTPS (or loopback HTTP for tests), and drop `Authorization` on host change. GitHub tokens, cloud keys, private keys, bearer headers, password/token assignments and URL credentials are scrubbed from logs and evidence before storage, reporting or model context. Tokens are never logged or written to reports or artifacts. Cowork artifact retention is kept short in the example (7 days).
+- **Bounds and path safety.** JSON/log responses, evidence sizes, catalog size, number of jobs/logs/files/commits/PRs and API requests are capped; timeouts apply; local paths reject `..`, absolute escapes, NUL and symlinks; git helpers run with a scrubbed environment and literal pathspecs.
+- **Fork and PR safety.** The REST example runs from the default branch on `workflow_run`, checks out the default branch with `persist-credentials: false`, requests read-only permissions and never checks out PR head code. Fork pull requests do not receive repository secrets by default.
+- **Scrubbed reports may still be sensitive.** Logs, diffs and evidence excerpts can contain internal paths or data even after secret scrubbing. Review artifacts before sharing. Report vulnerabilities privately per [`SECURITY.md`](SECURITY.md).
+
+## Limitations
+
+- **Live paths are not validated in this repository's CI.** Tests use mocked and synthetic GitHub transports and scripted cassettes for speed and determinism. No live GitHub credential or live model is used in the test suite. Validate against your own runs before relying on it operationally. Live GitHub API behavior and live-model quality are unmeasured.
+- **No established root cause.** The structured path deliberately never marks a root cause as established. Causal claims cap at `partially_supported`/`correlated_only`; a real commit that merely correlates with a failure is not proven to have caused it. `--deterministic` always reports `inconclusive` with no hypotheses.
+- **Evidence gaps stay visible.** Expired or missing Actions logs, insufficient permissions, rate limits or API errors produce non-`ok` evidence and `inconclusive`/abstention results rather than guesses. GitHub log retention, private-repository log access and org policies can remove evidence before Cairn runs.
+- **Classification is a rule table.** It only covers dependency, test, type-check, build, Docker/environment and deployment/configuration signatures; other failures become `unknown`. Rule confidence is not a probability of root cause.
+- **Model quality varies.** AI-assisted claims and hypotheses depend on the configured model; nothing here guarantees that a model will propose the right hypothesis or any hypothesis.
+- **Synthetic benchmark, not accuracy proof.** The 66 cases are generated synthetic fixtures served through an in-memory transport, not real repositories. Baseline numbers measure collection, classification, relevance, localization and abstention only; live-mode accuracy is not reported unless you run `--live` yourself.
+- **Read-only and single-run.** No remediation, patches, PRs, comments, auto-reruns, multi-run correlation or cross-service evidence. `run_cmd` is disabled by default. No hosted service, Slack/Datadog/Grafana/OpenTelemetry integration, or team memory beyond local Markdown notes.
+- **Legacy path is separate.** The 0.2.0 `IncidentReport` and the new `InvestigationReport` are distinct schemas; `cairn verify` verifies the legacy transcript path, not the structured report.
+- **Engine-specific note:** Blacksmith/WarpBuild work only as Actions-compatible runners; nothing vendor-specific is tested.
+
+## Evaluation methodology
+
+Cairn keeps deterministic checks separate from opt-in live-model evaluation and never presents scripted output as live accuracy.
+
+- **Legacy eval gate (`python evals/runner.py`):** four scripted deterministic cases (`bad_deploy`, `slow_query`, `disk_full`, `ci_test_failure`) against the real read-only tools, with request-hash-locked cassettes. The gate requires `PASSED 4/4 (100%)` and is offline.
+- **Benchmark (`cairn benchmark run`, `src/cairn/benchmark.py`):** `benchmarks/dataset.json` has 66 synthetic labeled cases: 60 usable-log cases (10 per failure category for dependency, test, type-checking, build, Docker/environment and deployment/configuration), each with a planted change and 30 distractor changes across 23 cases, plus 6 incomplete-evidence cases (2 expired, 2 missing, 2 permission-denied logs; ground-truth category `unknown`) that test abstention. Each case is served through an in-memory GitHub transport into the real collector and investigation path; no network is used. Generate the dataset with `python scripts/build_benchmark_dataset.py`; override with `--dataset` or `CAIRN_BENCHMARK_DATASET`.
+- **Modes:** `deterministic_baseline` (default, no model) and `live_model` (opt-in `--live`, uses your configured provider, costs tokens, non-deterministic, and refuses mock/replay providers). Output is JSON with `--format json` and/or `--output PATH`.
+- **Metrics:** failure classification accuracy; root-cause accuracy (only over cases with usable evidence; `n/a` if none); commit localization over cases with planted changes; evidence precision (listed evidence items relevant); unsupported claim rate (claims marked `unsupported`); inconclusive rate; abstention accuracy on incomplete-evidence cases; median latency; cost per investigation; tool execution failures.
+- **Bundled baseline snapshot (synthetic, deterministic, host-dependent latency):** classification accuracy `1.000`; root-cause accuracy `0.000` on 60 usable cases (no model was called); commit localization `1.000` on 60 cases; evidence precision `0.929` (390/420); unsupported claim rate `n/a` (0 claims); inconclusive rate `1.000`; abstention `1.000` on 6 cases; cost `$0`; tool execution failures `0`; median latency around 2 ms on the development machine. These numbers describe the synthetic baseline only — they are not accuracy on real repositories and not live-model results. Run `cairn benchmark run --format json --output results.json` yourself; see [`docs/EVALUATION.md`](docs/EVALUATION.md).
+
+## Contributing guide
+
+Development setup is above. Before opening a PR, run:
 
 ```bash
 ruff check .
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q
 python scripts/build_ui_data.py --check
 python evals/runner.py          # must report PASSED 4/4
-python scripts/verify.py        # all four checks offline
+cairn benchmark run --quiet     # synthetic deterministic baseline
+python scripts/verify.py        # runs the offline checks above
 ```
 
-- Keep the grounding contract intact: do not bypass `verify.py`, the workspace sandbox or the approval-gated memory write path.
-- Regenerate `ui/data.js` with `python scripts/build_ui_data.py` after changing demo data, fixtures or prompts. Regenerate `ui/assets/cairn-demo.gif` with `python scripts/build_demo_media.py` (needs Pillow and a local TrueType font) after changing the demo or its report.
-- Tests, replay and evals must stay offline; live-provider tests are not part of the default suite.
-- Use [`ROADMAP.md`](ROADMAP.md) for where help is most useful, [`CONTRIBUTING.md`](CONTRIBUTING.md) for change rules, [`docs/AUDIT.md`](docs/AUDIT.md) for the release audit, [`CHANGELOG.md`](CHANGELOG.md) for history, and the bug-report issue template (`.github/ISSUE_TEMPLATE/bug_report.yml`) for non-security bugs. Never paste secrets, API keys or unredacted logs into an issue.
+- Keep the evidence contract intact: do not bypass deterministic verification, the legacy grounding verifier, the workspace sandbox or approval-gated memory writes.
+- Keep code tools read-only and sandboxed; keep the public claims truthful (no unsupported accuracy, live-model, production or customer claims).
+- Regenerate `ui/data.js` with `python scripts/build_ui_data.py` after changing demo data, fixtures, prompts or the version. Regenerate `ui/assets/cairn-demo.gif` with `python scripts/build_demo_media.py` (needs Pillow and a local TrueType font) after changing the demo or its report.
+- Tests, replay, evals and the benchmark baseline stay offline. Never commit secrets, tokens or raw logs.
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for change rules, [`ROADMAP.md`](ROADMAP.md) for where help is most useful, [`docs/EVALUATION.md`](docs/EVALUATION.md) for the benchmark protocol, [`docs/GITHUB_ACTIONS.md`](docs/GITHUB_ACTIONS.md) for the REST integration, [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/AUDIT.md`](docs/AUDIT.md) for the 0.2 audit and [`CHANGELOG.md`](CHANGELOG.md) for history. Report vulnerabilities privately per [`SECURITY.md`](SECURITY.md), never in a public issue.
+
+## Roadmap
+
+- **Now:** structured GitHub Actions REST investigation, normalized immutable evidence, deterministic classification and claim verification, stable JSON/Markdown reports, 66-case synthetic benchmark, GitHub Actions examples, legacy grounded triage/demo/memory.
+- **Next:** see [`ROADMAP.md`](ROADMAP.md) — more real-world CI failure patterns and evaluation, optional comments/SARIF renderers, richer git structural checks, cross-platform polish.
+- **Not planned:** applying fixes, hosted service, telemetry upload, autonomous remediation, or claiming accuracy from tiny scripted datasets or unverified live runs.
 
 ## License
 

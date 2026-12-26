@@ -7,20 +7,23 @@ Cairn is local-first and read-only by construction. This page explains what Cair
 - **No hosted service.** Cairn is a CLI you run locally or in your own CI. There is no Cairn account, backend, database, vector store or telemetry endpoint.
 - **Local by default.** Alerts, telemetry, reports, transcripts, cassettes and incident memory stay wherever you point Cairn on disk.
 - **Offline paths make no network calls.** `cairn demo`, tests, evals and `--replay` are tested with all socket connections blocked.
-- **Network only when you configure a provider.** A live `cairn triage` run talks only to the model endpoint you set via `CAIRN_PROVIDER`/`CAIRN_BASE_URL`.
+- **Network only when you configure it or request GitHub data.** `cairn github investigate` reads the failed run from the GitHub REST API (`https://api.github.com` or `GITHUB_API_URL`) using `GITHUB_TOKEN`/`GH_TOKEN`. A live model run talks only to the model endpoint you set via `CAIRN_PROVIDER`/`CAIRN_BASE_URL`. `--deterministic`, `--replay` and local `cairn investigate` with `--deterministic` make no model calls; local collection makes no network calls.
 - **Read-only tools.** Cairn never edits files, opens pull requests, commits or re-runs workflows. `run_cmd` is off by default.
 
 ## What Cairn reads
 
 | Input | Where it comes from | How the agent sees it |
 |---|---|---|
-| Task / alert text | CLI argument, or the `workflow_run` metadata in an Actions step | User message |
-| Job logs | `--source-dir` (`logs.txt` / `*.log`) or `--fixture` JSON | Only through the read-only `query_logs` tool |
-| Deploy events | `--source-dir` (`deploys.json` or `deploys.jsonl`) or `--fixture` | Only through `list_deploys` |
-| Metrics | `--source-dir` (`metrics.json` or `metrics/<name>.json|csv`) or `--fixture` | Only through `get_metric` |
-| Repository files and history | `--repo PATH` (default `CAIRN_REPO` or `.`) | Through read-only tools: `read_file`, `search_code`, `recent_changes`, `show_change`, `pickaxe`, `blame` |
+| Task / alert text | CLI argument, a local failure-log task, or the `workflow_run` metadata in an Actions step | User message |
+| Failure log (structured path) | `cairn investigate --failure PATH` (local, max 2 MiB) or failed job logs from the GitHub Actions REST API (`cairn github investigate`, max 2 MiB each) | Scrubbed, bounded evidence records and prompt excerpts |
+| Workflow run, jobs, commit, diff, associated PRs and history (structured path) | GitHub Actions REST API with `GITHUB_TOKEN`/`GH_TOKEN` | Normalized evidence records (JSON/patch/log content, scrubbed and clipped) |
+| Job logs (legacy path) | `--source-dir` (`logs.txt` / `*.log`) or `--fixture` JSON | Only through the read-only `query_logs` tool |
+| Deploy events (legacy path) | `--source-dir` (`deploys.json` or `deploys.jsonl`) or `--fixture` | Only through `list_deploys` |
+| Metrics (legacy path) | `--source-dir` (`metrics.json` or `metrics/<name>.json|csv`) or `--fixture` | Only through `get_metric` |
+| Repository files and history | `--repo PATH` (default `CAIRN_REPO` or `.`); the REST example checks out the default branch | Through read-only tools: `read_file`, `search_code`, `recent_changes`, `show_change`, `pickaxe`, `blame` |
 | Prior incident notes | `--memory-dir PATH` (default `CAIRN_MEMORY_DIR` or `incidents`) | Top matching notes injected as retrieved context only when they clear the relevance threshold |
-| Saved report + transcript | `cairn verify` | No model; re-runs grounding verification |
+| Saved report + transcript | `cairn verify` (legacy path) | No model; re-runs grounding verification |
+| Saved structured report | `cairn report FILE --format markdown|json` | No model, no network; re-renders or validates `InvestigationReport` JSON |
 
 Telemetry and the repository are separate inputs. Telemetry is intentionally kept **outside** the repository sandbox so `read_file` cannot read the answer key; the agent reaches telemetry only through the telemetry tools. The agent never sees the filesystem directory listing of the telemetry source.
 
@@ -42,15 +45,15 @@ Sources are size-bounded, reject symlinked or escaping paths, skip malformed ent
 
 ## What a live run sends to the model
 
-When you run `cairn triage` with a live provider, the following leaves your machine and goes to the endpoint you configured:
+When you run `cairn triage` or a structured investigation (`cairn investigate`, `cairn github investigate`) with a live provider, the following leaves your machine and goes to the endpoint you configured:
 
-1. **The task text** (alert or CI failure description).
-2. **Retrieved memory notes** that matched the task, if any, plus a short note when memory was consulted.
+1. **The task text** (alert, CI failure description or generated GitHub failure summary).
+2. **Retrieved memory notes** that matched the task (legacy path), if any, plus a short note when memory was consulted.
 3. **System instructions and tool schemas** — the fixed prompt and the JSON schemas of the tools enabled by `CAIRN_ALLOWED_TOOLS`.
-4. **Tool results the model requested** — bounded/truncated log queries, git output, file snippets, metrics and deploys, plus ERROR/DENIED observations for failed tool calls.
-5. **The model's own prior turns** in the conversation, and validation feedback when a report fails schema or grounding checks.
+4. **Evidence the model is asked to reason over** — for the structured path, scrubbed, bounded snippets of collected evidence inside `<untrusted_evidence>` tags with catalog evidence IDs; for the legacy path, tool results the model requested (bounded/truncated log queries, git output, file snippets, metrics and deploys, plus ERROR/DENIED observations).
+5. **The model's own prior turns** in the conversation, and validation feedback when output fails schema or verification checks.
 
-Nothing is sent anywhere else. There is no analytics, crash reporting, update check or telemetry upload.
+GitHub tokens, API keys and scrubbed secret patterns are never placed in model context. GitHub API traffic goes only to the configured GitHub REST origin, with the token in the `Authorization` header and never in a URL. There are no analytics, crash reports, update checks or telemetry uploads.
 
 If data must not leave your network, use a local OpenAI-compatible endpoint (`CAIRN_BASE_URL=http://127.0.0.1:<port>/v1`). Cloud providers receive the data listed above subject to their own data policies.
 
@@ -58,8 +61,10 @@ If data must not leave your network, use a local OpenAI-compatible endpoint (`CA
 
 | Artifact | Written when | Contains |
 |---|---|---|
-| `report.json` (`--save-report`) | You pass the flag | The schema-validated, grounding-verified `IncidentReport` |
-| `transcript.json` (`--save-transcript`) | You pass the flag | Task, **successful** tool outputs only, and supplied memory note names (version 1). Failed/denied calls are never saved. |
+| Structured report (`--save-report` on `investigate`/`github investigate`) | You pass the flag | `InvestigationReport` JSON (schema `1.0`): scrubbed evidence excerpts, logs, classification, verified claims, hypotheses, missing information and metadata |
+| Legacy report (`--save-report` on `triage`/`demo`) | You pass the flag | The schema-validated, grounding-verified `IncidentReport` |
+| Transcript (`--save-transcript`) | You pass the flag | Task, **successful** tool outputs only, and supplied memory note names (version 1). Failed/denied calls are never saved. |
+| Evidence blobs (`BlobStore`) | Only when a `blob_store` is passed through the Python API | Content larger than the inline limit is addressed once by `blob://<sha256>`. The CLI does not configure a blob store, so oversized content stays a bounded inline preview marked `truncated` (`full_content=not_stored`); no hidden cache is written |
 | Incident notes (`cairn remember`) | You explicitly approve a grounded report | `INC-NNN.md` with approver, timestamp, report SHA-256, embedded canonical report, retrieval signature and causal metadata; derived `index.jsonl` |
 | Replay cassettes (`--record`) | You pass the flag on a live run | Conversation responses bound to request hashes; may contain model text derived from your data |
 | Demo repository (`cairn demo --repo PATH`) | You pass `--repo` | The deterministic synthetic repository, built only from shipped fixture code |
@@ -77,8 +82,9 @@ Reports, transcripts, cassettes and memory notes can contain log lines, code, fi
 
 ## Secret handling
 
-- API keys are read from environment variables (`ANTHROPIC_API_KEY`, `CAIRN_API_KEY`) only.
+- API keys and GitHub tokens are read from environment variables (`ANTHROPIC_API_KEY`, `CAIRN_API_KEY`, `GITHUB_TOKEN`, `GH_TOKEN`) only.
 - Cairn does not auto-load `.env`; setting a variable in a file has no effect until you export it or inject it as a CI secret.
+- GitHub tokens, provider keys, private keys, authorization headers, password/token assignments and URL credentials are scrubbed from collected logs, diffs, task metadata and error messages before storage, reporting or model context. The active GitHub token is also removed by exact value wherever it occurs.
 - Git helpers run with a scrubbed environment: inherited `GIT_*` knobs and secrets are dropped, global/system git config is disabled, and pathspecs are literal.
 - The static site makes no requests at all, so it never receives or transmits data.
 
@@ -96,4 +102,8 @@ See `ui/privacy.html` for the site's own privacy and security page.
 
 ## GitHub Actions
 
-When you use the example workflow, GitHub Actions exposes the failed run's log through `gh run view <run-id> --log-failed`, which authenticates with the job's scoped `GITHUB_TOKEN` (`actions: read`, `contents: read`). Cairn itself performs no GitHub API calls. The staged log lives in `${{ runner.temp }}` outside the checkout for the duration of the job. A live run sends the review context to the model provider you configured via repository secrets. Fork pull requests do not receive repository secrets by default; see the workflow example's comments.
+There are two examples; see [`GITHUB_ACTIONS.md`](GITHUB_ACTIONS.md) for details.
+
+- **REST integration (`examples/github-actions/investigate-failed-run.yml`):** the separate `workflow_run` workflow passes `GITHUB_TOKEN: ${{ github.token }}` to `cairn github investigate --event-path "$GITHUB_EVENT_PATH"`. Cairn calls the GitHub REST API (`actions: read`, `contents: read`) to collect the run, failed job logs, commit diff, associated pull requests and recent history. The token is used only for the API origin, never sent to the model and never written to the report, logs or artifacts. All collected text is scrubbed before storage and reporting. The checkout is the default branch (not untrusted PR head code) with `persist-credentials: false`. The uploaded artifact contains the scrubbed report and log; retention is 7 days in the example.
+- **Legacy CLI staging (`examples/github-actions/failed-workflow-triage.yml`):** `gh run view <run-id> --log-failed` stages the failed job log in `${{ runner.temp }}` outside the checkout for the duration of the job, and `cairn triage --source-dir` investigates it with the checked-out repository. A live run sends the review context to the model provider configured via repository secrets. Fork pull requests do not receive repository secrets by default; see the workflow examples' comments.
+- **External model transmission:** if you configure a cloud model provider, scrubbed evidence and logs leave GitHub's runner for that provider. Use a local OpenAI-compatible endpoint or `--deterministic` where data must not be sent to a third-party model provider. Blacksmith/WarpBuild runners are supported only through standard GitHub Actions compatibility; there is no vendor-specific integration.

@@ -18,16 +18,17 @@ Add `anthropic` if you are working on the Anthropic adapter:
 pip install -e ".[dev,anthropic]"
 ```
 
-No API key is required for the test suite, linter or eval gate: they run offline against deterministic scripted cassettes. CI makes no live model calls.
+No API key, GitHub token or network is required for the test suite, linter, eval gate or benchmark baseline: they run offline against deterministic scripted cassettes and an in-memory synthetic GitHub transport. CI makes no live model or live GitHub API calls.
 
 ## Verify before you push
 
 ```bash
 ruff check .
-pytest -q                 # unit, behavioral, CLI, demo and eval tests
-python evals/runner.py    # readable eval gate, must be PASSED 4/4 (100%)
+pytest -q                 # unit, behavioral, CLI, demo, security, benchmark and eval tests
+python evals/runner.py    # readable legacy eval gate, must be PASSED 4/4 (100%)
+cairn benchmark run       # 66-case synthetic deterministic baseline (needs PYTHONPATH=src from a clone)
 python scripts/build_ui_data.py --check   # generated UI data is fresh
-python scripts/verify.py  # runs lint, tests, UI-data check and evals offline
+python scripts/verify.py  # runs lint, tests, UI-data check, evals and benchmark baseline offline
 ```
 
 The same checks run in CI on Python 3.11 and 3.12. If an unrelated ambient pytest plugin causes collection errors locally, isolate the environment with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -q` (or let `scripts/verify.py` handle it).
@@ -46,7 +47,9 @@ The same checks run in CI on Python 3.11 and 3.12. If an unrelated ambient pytes
 - **Keep code tools read-only and sandboxed.** No shell execution for git; use argv lists, timeouts, bounded output and relative-path validation. Do not return author names or emails in code-tool output.
 - **Keep agent output untrusted.** Model output is schema-validated and grounding-verified before it becomes a report or memory. Do not add a path that bypasses either check.
 - **Blameless records.** Incident memory rejects explicit blame and identifying language; keep reports focused on systems and contributing factors.
-- **Keep the public claim truthful.** Cairn is a read-only CLI, not a GitHub App, and has no native GitHub or other vendor API integration. GitHub Actions usage is plain CLI steps (`workflow_run`, `gh run view --log-failed`, `--source-dir`). Do not present the scripted demo, GIF or benchmark as live-model recordings or real Actions runs.
+- **Keep the public claim truthful.** Cairn is a read-only CLI, not a GitHub App or hosted service. GitHub Actions usage is offered two ways: the REST integration example (`examples/github-actions/investigate-failed-run.yml`, `cairn github investigate`) and the legacy `gh run view --log-failed` + `cairn triage --source-dir` example. Do not present the scripted demo, GIF, eval gate or synthetic benchmark as live-model recordings, real Actions runs or real-repository accuracy. Live-model benchmark mode and the REST integration must stay opt-in and unmeasured in CI unless credentials are explicitly configured.
+- **Keep evidence immutable and verification deterministic.** Collection modules never call a model. Only `claims.py`/`reporting.py` decide statuses; a model-supplied status field is rejected. Causal claims are never `verified`, `established_root_cause` is always null, and unknown evidence IDs are rejected. Collection failures become non-`ok` evidence plus `collection_issues`, not silent drops.
+- **Never expose secrets.** Tokens and API keys stay out of prompts, logs, reports, artifacts and error messages; extend `scrubbing.py` patterns and tests when adding a new secret shape. Keep GitHub permissions read-only in examples.
 
 ## Common changes
 
@@ -71,9 +74,16 @@ The same checks run in CI on Python 3.11 and 3.12. If an unrelated ambient pytes
 
 Implement the `Provider` protocol in `src/cairn/providers.py` (one method: `complete`). Keep vendor SDK imports lazy so the base install stays dependency-light. Add it to `build_provider`, add wire-conversion/failure tests in `tests/test_providers.py`, and update `LIVE_PROVIDERS` in `cli.py` if it is a live provider.
 
+### Change evidence collection, verification or the benchmark
+
+- Add or change normalized evidence only in `evidence.py`/`collection.py`/`github_actions.py`; keep records frozen, hashed and replayable, and add tests for missing/expired/permission/rate-limit failures and tampered catalogs (`tests/test_evidence.py`, `tests/test_github_actions.py`, `tests/test_security_investigation.py`).
+- Claim semantics live in `claims.py`; report shape and Markdown live in `reporting.py`. Add acceptance **and** rejection tests for statuses, unknown IDs, postdating changes and the causal cap (`tests/test_claims.py`, `tests/test_reporting.py`).
+- Benchmark cases are synthetic: regenerate `benchmarks/dataset.json` with `python scripts/build_benchmark_dataset.py`, keep it ≥50 cases across the six categories plus incomplete-evidence abstention cases, and never present baseline output as live-model accuracy. `tests/test_benchmark.py` covers dataset shape, determinism, filters, metrics and live-mode provider refusal.
+- CLI changes to `investigate`, `github investigate`, `report` or `benchmark run` need tests in `tests/test_cli_investigate.py` (exit codes, progress without `--quiet`, skip behavior for non-failure events).
+
 ### Change memory or the report schema
 
-- Update `src/cairn/output.py`, `src/cairn/verify.py` and `src/cairn/memory.py` together when a field is added or changed.
+- Update `src/cairn/output.py`, `src/cairn/verify.py` and `src/cairn/memory.py` together when a legacy field is added or changed. The structured schema is separate in `reporting.py`; do not silently mix the two.
 - Add verifier tests for rejection as well as acceptance, memory tests for refusal paths, and regenerate scripted cassettes if tool output or the prompt changes.
 
 ## Commit style

@@ -47,7 +47,7 @@ cairn demo
 4. Runs the grounding verifier over the produced report.
 5. Prints the verified report.
 
-By default you see the demo header, a trace, `RESULT: ok`, `GROUNDING: verified`, and the Markdown report (shown verbatim in the [README](../README.md#example-report)).
+By default you see the demo header, a trace, `RESULT: ok`, `GROUNDING: verified`, and the Markdown report (shown verbatim in the [README](../README.md#example-investigation)).
 
 ### Useful flags
 
@@ -69,6 +69,19 @@ cairn demo --repo .demo-repo --save-report report.json --save-transcript transcr
 If `--repo` points at a directory that already contains files, `cairn demo` refuses with exit code `2` and leaves your files untouched.
 
 Prefer Python? From a clone, run the same demo with `python scripts/demo.py` (it accepts the same flags).
+
+### Structured investigation from a local failure log
+
+The 0.3.0 path emits a stable `InvestigationReport` (schema `1.0`) and works from a plain failure log with no model or network:
+
+```bash
+cairn investigate --repo . --failure fixtures/ci/failed-workflow/logs.txt --deterministic
+cairn investigate --repo . --failure ./failure.log --deterministic --format json --save-report report.json --quiet
+cairn report report.json --format markdown
+cairn benchmark run
+```
+
+`--deterministic` collects evidence and runs the deterministic rule-table classification; no model is called, so the report is `inconclusive` by design and says so. Without `--deterministic` (or `--replay CASSETTE`), a configured provider proposes claims and hypotheses from catalog evidence IDs and deterministic verification decides their status. `cairn benchmark run` evaluates the bundled 66-case synthetic dataset offline; see [EVALUATION.md](EVALUATION.md).
 
 ## 3. Re-verify the saved report offline
 
@@ -137,9 +150,19 @@ Provider details, URL rules and cost controls are in [PROVIDERS.md](PROVIDERS.md
 
 ## 5. Use it in GitHub Actions
 
-Cairn is not a GitHub App and has no native GitHub API integration. You wire it up as ordinary read-only CLI steps in a workflow triggered by `workflow_run`. The failed job log is staged with `gh run view <run-id> --log-failed`; Cairn then investigates the checked-out repository with `--source-dir`.
+There are two examples and two integration paths; details are in [GITHUB_ACTIONS.md](GITHUB_ACTIONS.md).
 
-Copy [`examples/github-actions/failed-workflow-triage.yml`](../examples/github-actions/failed-workflow-triage.yml) into your repository, add the model secret, and read the comments about checkout depth, dirty-workflow safety and fork pull requests.
+**REST integration (recommended, 0.3.0).** Copy [`examples/github-actions/investigate-failed-run.yml`](../examples/github-actions/investigate-failed-run.yml) into `.github/workflows/`. It is a separate `workflow_run` workflow with only `actions: read` and `contents: read`; it checks out the default branch (never untrusted PR head code), passes `GITHUB_TOKEN: ${{ github.token }}` to `cairn github investigate --event-path "$GITHUB_EVENT_PATH" --repo .`, writes the structured Markdown report to the job summary, uploads an artifact and propagates a non-zero status. Add one model secret (for example `ANTHROPIC_API_KEY`) or use `--deterministic` for collection and classification only. Manual equivalent:
+
+```bash
+export GITHUB_TOKEN=...
+cairn github investigate --repository owner/repo --run-id RUN_ID --repo . --deterministic
+cairn github investigate --repository owner/repo --run-id RUN_ID --repo . --save-report report.json
+```
+
+**Legacy CLI staging (0.2.0).** [`examples/github-actions/failed-workflow-triage.yml`](../examples/github-actions/failed-workflow-triage.yml) stages the failed job log with `gh run view <run-id> --log-failed` into `${{ runner.temp }}/cairn-telemetry`; `cairn triage --source-dir` then investigates the checked-out repository and `cairn verify` checks the saved report/transcript. Read its comments about checkout depth, dirty-workflow safety and fork pull requests.
+
+Neither example is a GitHub App. Cairn performs GitHub API calls only in the REST path, using a token you provide; the legacy example relies on `gh` for log staging.
 
 ## 6. Optional: work from a clone
 
@@ -153,7 +176,7 @@ python -m pip install -e ".[dev]"
 python scripts/verify.py
 ```
 
-`python scripts/verify.py` runs, offline: `ruff check .`, the full pytest suite with plugin autoload disabled, `python scripts/build_ui_data.py --check`, and the eval gate (`python evals/runner.py`, expected `PASSED 4/4 (100%)`).
+`python scripts/verify.py` runs, offline: `ruff check .`, the full pytest suite with plugin autoload disabled, `python scripts/build_ui_data.py --check`, the legacy eval gate (`python evals/runner.py`, expected `PASSED 4/4 (100%)`) and the structured benchmark baseline (`cairn benchmark run`).
 
 ## Troubleshooting
 
@@ -163,6 +186,8 @@ python scripts/verify.py
 | `cairn demo` says the repository directory is not empty | Pass a new path to `--repo`, or omit `--repo` to use a temporary directory. |
 | A live `cairn triage` run exits with a provider/configuration error | Set both `CAIRN_PROVIDER` and `CAIRN_MODEL`, and the matching key (`ANTHROPIC_API_KEY` or `CAIRN_API_KEY`). See [PROVIDERS.md](PROVIDERS.md). |
 | `cairn verify` says a quote is not a verbatim substring | The report was edited or produced by something other than the transcript. Re-run the investigation; do not hand-edit evidence quotes. |
+| `cairn github investigate` says no token or returns `missing`/`permission_denied`/`rate_limited` evidence | Export `GITHUB_TOKEN` (or `GH_TOKEN`) with `actions: read` and `contents: read`; check log retention (expired logs become `expired` evidence) and rate limits. The report lists these under missing information and collection issues. |
+| `cairn benchmark run --live` refuses your provider | Live mode requires a configured live provider; the test-only mock and replay providers are refused so scripted output is never reported as live accuracy. Remove `--live` for the offline deterministic baseline. |
 | Demo/evals fail in a CI-like environment | Set `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` so ambient pytest plugins do not alter collection, or run `python scripts/verify.py` which does it for you. |
 
 For the data-flow and privacy model, see [DATA.md](DATA.md). For the 60–90 second product demo script, see [DEMO.md](DEMO.md).
