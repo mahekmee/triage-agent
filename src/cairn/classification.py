@@ -24,9 +24,15 @@ FailureCategory = Literal[
     "docker_environment",
     "deployment_config",
     "static_analysis",
+    "flaky_network",
+    "permissions",
+    "cache",
+    "resource_limit",
     "unknown",
 ]
 
+# Order is the stable tie-break order. New categories are appended so existing
+# ties keep their previous result.
 CATEGORIES: tuple[str, ...] = (
     "dependency",
     "test",
@@ -35,6 +41,10 @@ CATEGORIES: tuple[str, ...] = (
     "docker_environment",
     "deployment_config",
     "static_analysis",
+    "flaky_network",
+    "permissions",
+    "cache",
+    "resource_limit",
 )
 
 CATEGORY_LABELS: dict[str, str] = {
@@ -45,6 +55,10 @@ CATEGORY_LABELS: dict[str, str] = {
     "docker_environment": "Docker / environment failure",
     "deployment_config": "Deployment / configuration failure",
     "static_analysis": "Static analysis failure",
+    "flaky_network": "Flaky / network failure",
+    "permissions": "Permission / authentication failure",
+    "cache": "Cache failure",
+    "resource_limit": "Resource / concurrency limit",
     "unknown": "Unclassified failure",
 }
 
@@ -162,6 +176,101 @@ _RULES: tuple[tuple[str, int, str, re.Pattern[str]], ...] = (
      _c(r"Invalid value: .*|config error:", re.I)),
     ("deployment_config", 1, "deployment tooling",
      _c(r"\b(?:kubectl|helm|kustomize|ansible|cloudformation)\b", re.I)),
+    # Flaky / network
+    ("flaky_network", 3, "network timeout",
+     _c(r"\bi/o timeout\b|\bETIMEDOUT\b|context deadline exceeded|operation timed out|"
+        r"ReadTimeoutError|connect timeout", re.I)),
+    ("flaky_network", 3, "connection reset or refused",
+     _c(r"connection reset by peer|\bECONNRESET\b|connection refused|\bsocket hang up\b|"
+        r"\bEPIPE\b|broken pipe", re.I)),
+    ("flaky_network", 3, "DNS resolution failure",
+     _c(r"could not resolve host|no such host|temporary failure in name resolution|"
+        r"\bEAI_AGAIN\b|name or service not known|getaddrinfo failed", re.I)),
+    ("flaky_network", 3, "curl transport error",
+     _c(r"curl: \((?:6|7|28|35|52|56)\)", re.I)),
+    ("flaky_network", 3, "HTTP gateway or rate-limit response",
+     _c(r"\b(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|"
+        r"429 Too Many Requests)\b", re.I)),
+    ("flaky_network", 2, "network or host unreachable",
+     _c(r"network is unreachable|\bENETUNREACH\b|\bEHOSTUNREACH\b|no route to host", re.I)),
+    ("flaky_network", 2, "TLS handshake timeout",
+     _c(r"TLS handshake timeout|\bSSL_ERROR\b|SSL routines", re.I)),
+    ("flaky_network", 2, "flaky retry detected",
+     _c(r"\bflaky test\b|\bpassed on retry\b|failed on attempt \d+ and passed", re.I)),
+    # Permissions / authentication
+    ("permissions", 3, "GitHub token permission denied",
+     _c(r"Resource not accessible by integration|Resource not accessible by personal access token|"
+        r"Resource not accessible by GitHub App", re.I)),
+    ("permissions", 3, "authentication failed",
+     _c(r"Authentication failed|invalid username or password|Bad credentials|"
+        r"\b401 Unauthorized\b|HTTP 401|could not read Username for ['\"]?https?://|"
+        r"terminal prompts disabled", re.I)),
+    ("permissions", 3, "access denied",
+     _c(r"AccessDenied(?:Exception)?|Access Denied|not authorized to perform|"
+        r"requested access to the resource is denied|Error: access denied", re.I)),
+    ("permissions", 3, "SSH public key rejected",
+     _c(r"Permission denied \(publickey", re.I)),
+    ("permissions", 2, "forbidden",
+     _c(r"\b403 Forbidden\b|HTTP 403\b|status(?: code)?:? 403\b", re.I)),
+    ("permissions", 2, "insufficient permissions",
+     _c(r"insufficient permissions|missing permissions|requires (?:the )?\w+ permission|"
+        r"permission[^\n]{0,40}not granted", re.I)),
+    ("permissions", 2, "permission denied", _c(r"\bPermission denied\b", re.I)),
+    ("permissions", 2, "credential or token rejected",
+     _c(r"npm (?:ERR!|error) (?:code )?(?:E401|EOTP|ENEEDAUTH)|\bEACCES\b|"
+        r"\b(?:token|credentials?|session)\b[^\n]{0,30}\b(?:expired|revoked|invalid)\b|"
+        r"expired token|invalid token", re.I)),
+    # Cache
+    ("cache", 3, "cache restore failure",
+     _c(r"(?:Failed|Unable) to (?:restore|fetch|download|retrieve)[^\n]{0,20}cache|"
+        r"Error (?:restoring|loading)[^\n]{0,20}cache|cache restore failed", re.I)),
+    ("cache", 3, "cache save failure",
+     _c(r"(?:Failed|Unable) to (?:save|upload|reserve|store|write)[^\n]{0,20}cache|"
+        r"Unable to reserve cache|Error (?:saving|uploading)[^\n]{0,20}cache|"
+        r"cache save failed", re.I)),
+    ("cache", 3, "cache service error",
+     _c(r"Cache service responded with \d+|"
+        r"cache (?:service|backend|server) (?:unavailable|error|failed|timed out)|"
+        r"cache (?:archive|entry) not found|cache backend returned \d+|"
+        r"remote build cache[^\n]{0,40}(?:fail|error|\d{3})", re.I)),
+    ("cache", 2, "corrupted cache archive",
+     _c(r"corrupt(?:ed)? cache|cache (?:archive|entry|key)[^\n]{0,30}corrupt|"
+        r"Unexpected EOF in archive", re.I)),
+    ("cache", 2, "invalid cache key",
+     _c(r"invalid cache key|cache key[^\n]{0,30}(?:invalid|missing)", re.I)),
+    ("cache", 2, "build cache unavailable",
+     _c(r"build cache is required|could not initialize[^\n]{0,30}cache|"
+        r"failed to initialize (?:the )?build cache|"
+        r"cache directory[^\n]{0,30}(?:unavailable|missing)", re.I)),
+    ("cache", 1, "cache miss", _c(r"Cache not found for input keys?", re.I)),
+    # Resource / concurrency limits
+    ("resource_limit", 3, "concurrency limit",
+     _c(r"concurrency[^\n]{0,80}(?:limit|exceeded|cancel)|exceeded[^\n]{0,40}concurren|"
+        r"maximum[^\n]{0,40}concurren|higher priority waiting request for", re.I)),
+    ("resource_limit", 3, "runner execution time limit",
+     _c(r"exceeded the maximum execution time|"
+        r"job[^\n]{0,60}(?:exceeded|reached)[^\n]{0,30}(?:time limit|maximum runtime)|"
+        r"timeout-minutes[^\n]{0,30}exceeded", re.I)),
+    ("resource_limit", 3, "JavaScript heap out of memory",
+     _c(r"JavaScript heap out of memory|Reached heap limit|"
+        r"FATAL ERROR:[^\n]*Allocation failed|FatalProcessOutOfMemory", re.I)),
+    ("resource_limit", 3, "JVM heap out of memory",
+     _c(r"OutOfMemoryError|Java heap space|GC overhead limit exceeded")),
+    ("resource_limit", 3, "process limit",
+     _c(r"fork: retry|pids limit|Cannot fork|"
+        r"Resource temporarily unavailable[^\n]{0,40}(?:fork|thread|process)|"
+        r"max(?:imum)? (?:user )?processes", re.I)),
+    ("resource_limit", 3, "open file limit",
+     _c(r"Too many open files|\bEMFILE\b|\bENFILE\b", re.I)),
+    ("resource_limit", 3, "memory limit exceeded",
+     _c(r"\bMemoryError\b|cgroup[^\n]{0,40}memory[^\n]{0,40}(?:limit|exceeded)|"
+        r"Killed process \d+ \([^)]+\) total-vm", re.I)),
+    ("resource_limit", 3, "runner capacity unavailable",
+     _c(r"No runner matching the specified labels|no hosted parallelism has been purchased|"
+        r"runner group[^\n]{0,40}(?:no|not)[^\n]{0,20}(?:available|found)|"
+        r"waiting for a runner[^\n]{0,40}(?:cancel|timed out)", re.I)),
+    ("resource_limit", 3, "memory allocation failure",
+     _c(r"\bENOMEM\b|cannot allocate memory", re.I)),
 )
 
 MIN_CLASSIFY_SCORE = 2

@@ -55,6 +55,24 @@ SAMPLES: dict[str, str] = {
         "1. [warning] F401 at src/app.py:3:1\n"
         "2. [error] F821 at src/app.py:12:5\n"
     ),
+    "flaky_network": (
+        "curl: (6) Could not resolve host: packages.acme.internal\n"
+        "Error: bootstrap download failed\n"
+    ),
+    "permissions": (
+        "HTTP 403: Resource not accessible by integration\n"
+        "Error: failed to post issue comment\n"
+    ),
+    "cache": (
+        "Run actions/cache@v4\n"
+        "Error: Cache service responded with 503 during restore\n"
+        "Error: Failed to restore cache\n"
+    ),
+    "resource_limit": (
+        "The job running on runner GitHub Actions 4 has exceeded the maximum "
+        "execution time of 360 minutes.\n"
+        "Error: The operation was canceled.\n"
+    ),
 }
 
 EXPECTED: dict[str, str] = {
@@ -69,6 +87,10 @@ EXPECTED: dict[str, str] = {
     "docker_environment": "docker_environment",
     "deployment_config": "deployment_config",
     "static_analysis": "static_analysis",
+    "flaky_network": "flaky_network",
+    "permissions": "permissions",
+    "cache": "cache",
+    "resource_limit": "resource_limit",
 }
 
 
@@ -109,6 +131,46 @@ def test_tie_break_is_stable_and_reports_secondary_categories() -> None:
     assert first.category == "test"
     assert "docker_environment" in first.secondary_categories
     assert first.evidence_ids == ["ev_aaaaaaaaaaaa"]
+
+
+def test_new_categories_are_appended_preserving_old_tie_break_order() -> None:
+    assert CATEGORIES[:7] == (
+        "dependency",
+        "test",
+        "type_check",
+        "build",
+        "docker_environment",
+        "deployment_config",
+        "static_analysis",
+    )
+    assert CATEGORIES[7:] == ("flaky_network", "permissions", "cache", "resource_limit")
+    # Case-only tie at weight 2: permissions precedes cache (appended later).
+    tied = classify_failure("Permission denied\ncache key invalid\n")
+    assert tied.category == "permissions"
+    assert tied.secondary_categories == ["cache"]
+
+
+def test_resource_limit_heap_is_not_docker_or_build() -> None:
+    result = classify_failure(
+        "> next build\n"
+        "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n"
+        "Error: Process completed with exit code 134.\n"
+    )
+    assert result.category == "resource_limit"
+    assert "resource_limit: JavaScript heap out of memory" in result.matched_signals
+
+
+def test_docker_oom_remains_docker_environment() -> None:
+    result = classify_failure(
+        "docker run --memory=512m acme/api:ci\n"
+        "Status: OOMKilled\n"
+        "Exit Code: 137\n"
+        "container terminated: out of memory\n"
+    )
+    assert result.category == "docker_environment"
+    assert not any(
+        signal.startswith("resource_limit") for signal in result.matched_signals
+    )
 
 
 def test_non_string_input_is_handled() -> None:

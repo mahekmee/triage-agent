@@ -32,7 +32,11 @@ from typing import Any, Literal
 
 from cairn.collection import CollectionResult
 from cairn.config import Settings, load_settings
-from cairn.github_actions import GitHubClient, collect_github_actions
+from cairn.github_actions import (
+    FAILED_JOB_CONCLUSIONS,
+    GitHubClient,
+    collect_github_actions,
+)
 from cairn.investigate import (
     InvestigationResult,
     investigate_collected,
@@ -52,10 +56,18 @@ BENCHMARK_CATEGORIES: tuple[str, ...] = (
     "build",
     "docker_environment",
     "deployment_config",
+    "static_analysis",
+    "flaky_network",
+    "permissions",
+    "cache",
+    "resource_limit",
 )
 _KNOWN_FAILURE_CATEGORIES = frozenset(BENCHMARK_CATEGORIES) | {"unknown"}
 _INCOMPLETE_STATUSES = frozenset(
     {"expired", "missing", "permission_denied", "rate_limited", "error"}
+)
+_NON_FAILED_JOB_CONCLUSIONS = frozenset(
+    {"success", "skipped", "cancelled", "neutral"}
 )
 _FAKE_CHANGE_TIME = "2026-10-16T12:00:00Z"
 _FAKE_JOB_STARTED = "2026-10-17T02:15:00Z"
@@ -88,6 +100,16 @@ class FileChange:
 
 
 @dataclass(frozen=True)
+class BenchmarkJob:
+    """An additional job in the synthetic run (matrix leg, skipped downstream job)."""
+
+    name: str
+    conclusion: str = "failure"
+    log: str | None = None
+    evidence_status: str = "ok"
+
+
+@dataclass(frozen=True)
 class BenchmarkCase:
     id: str
     category: str
@@ -98,6 +120,8 @@ class BenchmarkCase:
     ground_truth: GroundTruth
     planted_change: FileChange | None = None
     distractor_changes: tuple[FileChange, ...] = ()
+    job_name: str = "build-and-test"
+    additional_jobs: tuple[BenchmarkJob, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -247,6 +271,72 @@ def _parse_case(raw: object, index: int) -> BenchmarkCase:
     if planted is not None and planted.file_path in paths:
         raise BenchmarkError(f"{label}: distractor duplicates planted file path")
 
+    job_name = _require_str(
+        raw.get("job_name", "build-and-test"), f"{label}.job_name"
+    )
+    additional_raw = raw.get("additional_jobs", [])
+    if not isinstance(additional_raw, list):
+        raise BenchmarkError(f"{label}.additional_jobs must be a list")
+    additional_jobs: list[BenchmarkJob] = []
+    job_names = {job_name}
+    for job_index, job_raw in enumerate(additional_raw):
+        job_label = f"{label}.additional_jobs[{job_index}]"
+        if not isinstance(job_raw, dict):
+            raise BenchmarkError(f"{job_label} must be an object")
+        additional_name = _require_str(job_raw.get("name"), f"{job_label}.name")
+        if additional_name in job_names:
+            raise BenchmarkError(f"{label}: duplicate job name {additional_name!r}")
+        job_names.add(additional_name)
+        conclusion = _require_str(
+            job_raw.get("conclusion", "failure"), f"{job_label}.conclusion"
+        )
+        if not (
+            conclusion in FAILED_JOB_CONCLUSIONS
+            or conclusion in _NON_FAILED_JOB_CONCLUSIONS
+        ):
+            raise BenchmarkError(
+                f"{job_label}.conclusion {conclusion!r} is not one of "
+                f"{sorted(FAILED_JOB_CONCLUSIONS | _NON_FAILED_JOB_CONCLUSIONS)}"
+            )
+        job_log = job_raw.get("log")
+        if job_log is not None:
+            job_log = _require_str(job_log, f"{job_label}.log")
+        job_status = _require_str(
+            job_raw.get("evidence_status", "ok"), f"{job_label}.evidence_status"
+        )
+        if conclusion in FAILED_JOB_CONCLUSIONS:
+            if job_log is not None:
+                if job_status != "ok":
+                    raise BenchmarkError(
+                        f"{job_label} has a log but evidence_status={job_status!r}"
+                    )
+            elif job_status not in _INCOMPLETE_STATUSES:
+                raise BenchmarkError(
+                    f"{job_label} has no log and evidence_status {job_status!r} must "
+                    f"be one of {sorted(_INCOMPLETE_STATUSES)}"
+                )
+        else:
+            if job_log is not None:
+                raise BenchmarkError(
+                    f"{job_label}: non-failed jobs cannot carry a log"
+                )
+            if job_status != "ok":
+                raise BenchmarkError(
+                    f"{job_label}: non-failed jobs cannot carry an evidence_status"
+                )
+        additional_jobs.append(
+            BenchmarkJob(
+                name=additional_name,
+                conclusion=conclusion,
+                log=job_log,
+                evidence_status=job_status,
+            )
+        )
+    if incomplete and additional_jobs:
+        raise BenchmarkError(
+            f"{label}: incomplete-evidence cases cannot carry additional jobs"
+        )
+
     return BenchmarkCase(
         id=case_id,
         category=category,
@@ -257,6 +347,8 @@ def _parse_case(raw: object, index: int) -> BenchmarkCase:
         ground_truth=ground_truth,
         planted_change=planted,
         distractor_changes=distractors,
+        job_name=job_name,
+        additional_jobs=tuple(additional_jobs),
     )
 
 
@@ -350,6 +442,16 @@ class _SyntheticTransport:
         return status, response_headers, payload
 
 
+def _additional_job_ids(case: BenchmarkCase) -> list[int]:
+    ids: list[int] = []
+    for index in range(1, len(case.additional_jobs) + 1):
+        digest = hashlib.sha256(
+            f"cairn-benchmark:{case.id}:job:{index}".encode()
+        ).hexdigest()
+        ids.append(10_000_000 + int(digest[:12], 16) % 90_000_000)
+    return ids
+
+
 def _case_routes(
     case: BenchmarkCase, identity: dict[str, Any]
 ) -> dict[tuple[str, str], tuple[int, dict[str, str], Any]]:
@@ -379,6 +481,34 @@ def _case_routes(
             "html_url": f"https://github.com/{repo}/actions/runs/{run_id}",
         },
     )
+    jobs_payload: list[dict[str, Any]] = [
+        {
+            "id": job_id,
+            "name": case.job_name,
+            "status": "completed",
+            "conclusion": "failure",
+            "started_at": _FAKE_JOB_STARTED,
+            "completed_at": _FAKE_FAILURE_TIME,
+        }
+    ]
+    log_targets: list[tuple[int, str | None, str]] = [
+        (job_id, case.log, case.evidence_status)
+    ]
+    for extra_id, extra in zip(
+        _additional_job_ids(case), case.additional_jobs, strict=True
+    ):
+        jobs_payload.append(
+            {
+                "id": extra_id,
+                "name": extra.name,
+                "status": "completed",
+                "conclusion": extra.conclusion,
+                "started_at": _FAKE_JOB_STARTED,
+                "completed_at": _FAKE_FAILURE_TIME,
+            }
+        )
+        if extra.conclusion in FAILED_JOB_CONCLUSIONS:
+            log_targets.append((extra_id, extra.log, extra.evidence_status))
     routes[
         (
             "GET",
@@ -387,31 +517,20 @@ def _case_routes(
     ] = (
         200,
         {},
-        {
-            "total_count": 1,
-            "jobs": [
-                {
-                    "id": job_id,
-                    "name": "build-and-test",
-                    "status": "completed",
-                    "conclusion": "failure",
-                    "started_at": _FAKE_JOB_STARTED,
-                    "completed_at": _FAKE_FAILURE_TIME,
-                }
-            ],
-        },
+        {"total_count": len(jobs_payload), "jobs": jobs_payload},
     )
-    logs_url = f"{base}/repos/{repo}/actions/jobs/{job_id}/logs"
-    if case.log is not None:
-        routes[("GET", logs_url)] = (200, {}, case.log)
-    else:
+    for target_job_id, job_log, status in log_targets:
+        logs_url = f"{base}/repos/{repo}/actions/jobs/{target_job_id}/logs"
+        if job_log is not None:
+            routes[("GET", logs_url)] = (200, {}, job_log)
+            continue
         status_code, message = {
             "expired": (410, "Gone"),
             "missing": (404, "Not Found"),
             "permission_denied": (403, "Resource not accessible by integration"),
             "rate_limited": (429, "API rate limit exceeded"),
             "error": (500, "Internal Server Error"),
-        }.get(case.evidence_status, (404, "Not Found"))
+        }.get(status, (404, "Not Found"))
         headers = {"Retry-After": "60"} if status_code == 429 else {}
         routes[("GET", logs_url)] = (status_code, headers, {"message": message})
 
@@ -491,6 +610,8 @@ class CaseOutcome:
     root_cause_correct: bool
     root_cause_abstention_case: bool
     commit_localized: bool | None
+    expected_change: bool
+    change_attributed: bool
     evidence_relevant: int
     evidence_total: int
     report_status: str
@@ -560,6 +681,32 @@ def _score_commit_localization(
     return False
 
 
+def _change_attributed(report: InvestigationReport) -> bool:
+    """True when a supported root-cause hypothesis blames code-change evidence.
+
+    Used for no-change cases: a supported hypothesis that cites a changed file
+    or a causal claim has attributed the failure to a recent change even when
+    the ground truth says no change was responsible. Deterministic baseline
+    reports produce no hypotheses, so this is structurally False there.
+    """
+    change_ids = {item.evidence_id for item in report.relevant_code_changes}
+    if not change_ids:
+        return False
+    claims = {claim.claim_id: claim for claim in report.verification.claims}
+    for hypothesis in _supported_hypotheses(report):
+        if hypothesis.kind != "root_cause":
+            continue
+        if any(eid in change_ids for eid in hypothesis.evidence_ids):
+            return True
+        if any(
+            claims[cid].claim_type == "causal"
+            for cid in hypothesis.claim_ids
+            if cid in claims
+        ):
+            return True
+    return False
+
+
 def _score_evidence(case: BenchmarkCase, report: InvestigationReport) -> tuple[int, int]:
     """Return (relevant, total) evidence records listed in the report.
 
@@ -600,6 +747,8 @@ def score_case(
         root_cause_correct=root_cause_correct,
         root_cause_abstention_case=abstention_case,
         commit_localized=_score_commit_localization(case, report),
+        expected_change=case.planted_change is not None,
+        change_attributed=_change_attributed(report),
         evidence_relevant=relevant,
         evidence_total=total,
         report_status=report.investigation_status,
@@ -743,6 +892,10 @@ def _metrics(outcomes: Sequence[CaseOutcome]) -> dict[str, Any]:
     root_cause_correct = sum(1 for o in usable if o.root_cause_correct)
     localized = [o for o in outcomes if o.commit_localized is not None]
     localized_correct = sum(1 for o in localized if o.commit_localized)
+    no_change = [
+        o for o in outcomes if not o.incomplete_evidence and not o.expected_change
+    ]
+    no_change_attributed = sum(1 for o in no_change if o.change_attributed)
     evidence_relevant = sum(o.evidence_relevant for o in outcomes)
     evidence_total = sum(o.evidence_total for o in outcomes)
     total_claims = sum(o.total_claims for o in outcomes)
@@ -765,6 +918,10 @@ def _metrics(outcomes: Sequence[CaseOutcome]) -> dict[str, Any]:
         "root_cause_cases": len(usable),
         "commit_localization_accuracy": _rate(localized_correct, len(localized)),
         "commit_localization_cases": len(localized),
+        "no_change_cases": len(no_change),
+        "no_change_false_attribution_rate": _rate(
+            no_change_attributed, len(no_change)
+        ),
         "evidence_precision": _rate(evidence_relevant, evidence_total),
         "evidence_items_relevant": evidence_relevant,
         "evidence_items_total": evidence_total,
@@ -804,10 +961,11 @@ def summarise(
         note = (
             "Synthetic labeled fixtures evaluated with deterministic_baseline: no "
             "model was invoked. Measures evidence collection, deterministic failure "
-            "classification, evidence relevance, planted-change localization and "
-            "abstention on incomplete evidence. Root-cause accuracy, claim "
-            "verification and unsupported-claim rate require live-model evaluation "
-            "and must not be read as live-model accuracy."
+            "classification, evidence relevance, planted-change localization, "
+            "abstention on incomplete evidence and no-change false attribution "
+            "(structurally 0.0 here because no hypotheses are produced). Root-cause "
+            "accuracy, claim verification and unsupported-claim rate require "
+            "live-model evaluation and must not be read as live-model accuracy."
         )
     else:
         note = (
@@ -821,6 +979,7 @@ def summarise(
         by_category[category] = _subset_summary(subset)
     usable = [o for o in outcomes if not o.incomplete_evidence]
     incomplete = [o for o in outcomes if o.incomplete_evidence]
+    no_change = [o for o in usable if not o.expected_change]
     return {
         "schema_version": BENCHMARK_SCHEMA_VERSION,
         "mode": mode,
@@ -842,6 +1001,7 @@ def summarise(
         "by_subset": {
             "usable_evidence": _subset_summary(usable),
             "incomplete_evidence": _subset_summary(incomplete),
+            "no_change": _subset_summary(no_change),
         },
         "outcomes": [outcome.to_dict() for outcome in outcomes],
     }
@@ -875,6 +1035,11 @@ def format_benchmark_text(results: dict[str, Any]) -> str:
     lines.append(
         f"  Commit localization             : {_fmt(metrics['commit_localization_accuracy'])} "
         f"({metrics['commit_localization_cases']} cases with planted changes)"
+    )
+    lines.append(
+        f"  No-change false attribution    : "
+        f"{_fmt(metrics['no_change_false_attribution_rate'])} "
+        f"({metrics['no_change_cases']} usable cases without a planted change)"
     )
     lines.append(
         f"  Evidence precision              : {_fmt(metrics['evidence_precision'])} "

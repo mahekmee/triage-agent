@@ -26,7 +26,7 @@ No API key, GitHub token or network is required for the test suite, linter, eval
 ruff check .
 pytest -q                 # unit, behavioral, CLI, demo, security, benchmark and eval tests
 python evals/runner.py    # readable legacy eval gate, must be PASSED 4/4 (100%)
-cairn benchmark run       # 66-case synthetic deterministic baseline (needs PYTHONPATH=src from a clone)
+cairn benchmark run       # 112-case synthetic deterministic baseline (needs PYTHONPATH=src from a clone)
 python scripts/build_ui_data.py --check   # generated UI data is fresh
 python scripts/verify.py  # runs lint, tests, UI-data check, evals and benchmark baseline offline
 ```

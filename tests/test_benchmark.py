@@ -21,6 +21,7 @@ from cairn.benchmark import (
     parse_dataset,
     run_benchmark,
 )
+from cairn.classification import CATEGORIES, classify_from_catalog
 from cairn.config import DEFAULT_TOOLS, Settings
 from cairn.providers import MockProvider, final_response, tool_call_response
 from cairn.types import LLMResponse, Message, ToolSpec
@@ -28,6 +29,9 @@ from cairn.types import LLMResponse, Message, ToolSpec
 SYNTHETIC_REPO = "benchmark/synthetic"
 _LOG_EVIDENCE_RE = re.compile(
     r"^### (ev_[0-9a-f]{12}) \| github_log \| status=ok", re.MULTILINE
+)
+_DIFF_EVIDENCE_RE = re.compile(
+    r"^### (ev_[0-9a-f]{12}) \| github_diff \| status=ok", re.MULTILINE
 )
 
 
@@ -124,20 +128,24 @@ def test_bundled_dataset_has_enough_cases_and_all_categories() -> None:
     assert len(dataset.cases) >= 50
     assert dataset.digest and len(dataset.digest) == 64
     counts = dataset.category_counts()
+    assert list(BENCHMARK_CATEGORIES) == list(CATEGORIES)
     assert set(counts) == set(BENCHMARK_CATEGORIES)
     assert all(count >= 8 for count in counts.values())
     assert len({case.id for case in dataset.cases}) == len(dataset.cases)
 
     usable = [case for case in dataset.cases if not case.incomplete_evidence]
     incomplete = [case for case in dataset.cases if case.incomplete_evidence]
-    assert len(usable) == 60
+    no_change = [case for case in usable if case.planted_change is None]
+    assert len(usable) == 106
     assert len(incomplete) == 6
+    assert len(no_change) == 15
+    assert len([case for case in usable if case.planted_change is not None]) == 91
     assert all(case.log for case in usable)
-    assert all(case.planted_change is not None for case in usable)
     assert all(case.ground_truth.root_cause_terms for case in usable)
     assert all(
         case.ground_truth.failure_category == case.category for case in usable
     )
+    assert all(case.distractor_changes for case in no_change)
     assert all(case.log is None for case in incomplete)
     assert all(case.planted_change is None for case in incomplete)
     assert all(case.ground_truth.failure_category == "unknown" for case in incomplete)
@@ -147,6 +155,20 @@ def test_bundled_dataset_has_enough_cases_and_all_categories() -> None:
         "permission_denied",
     }
     assert all(case.ground_truth.resolution for case in dataset.cases)
+
+    multi_job = [case.id for case in dataset.cases if case.additional_jobs]
+    assert multi_job == [
+        "MULTI-01",
+        "MULTI-02",
+        "MULTI-03",
+        "MULTI-04",
+        "MULTI-05",
+        "MULTI-06",
+    ]
+    for case in dataset.cases:
+        for job in case.additional_jobs:
+            if job.conclusion in ("success", "skipped", "cancelled", "neutral"):
+                assert job.log is None
 
 
 def test_parse_dataset_accepts_valid_shape_and_hashes_content() -> None:
@@ -158,6 +180,33 @@ def test_parse_dataset_accepts_valid_shape_and_hashes_content() -> None:
     changed = _dataset_dict()
     changed["description"] = "something else"
     assert parse_dataset(changed).digest != parsed.digest
+    assert parsed.cases[0].job_name == "build-and-test"
+    assert parsed.cases[0].additional_jobs == ()
+
+
+def test_parse_dataset_accepts_multi_job_metadata() -> None:
+    data = _dataset_dict()
+    data["cases"][0]["job_name"] = "test (3.11)"
+    data["cases"][0]["additional_jobs"] = [
+        {"name": "test (3.12)", "conclusion": "success"},
+        {"name": "deploy", "conclusion": "skipped"},
+        {"name": "lint", "conclusion": "failure", "log": "lint failed\n"},
+        {
+            "name": "notify",
+            "conclusion": "startup_failure",
+            "evidence_status": "expired",
+        },
+    ]
+    parsed = parse_dataset(data)
+    case = parsed.cases[0]
+    assert case.job_name == "test (3.11)"
+    assert [(job.name, job.conclusion, job.log, job.evidence_status)
+            for job in case.additional_jobs] == [
+        ("test (3.12)", "success", None, "ok"),
+        ("deploy", "skipped", None, "ok"),
+        ("lint", "failure", "lint failed\n", "ok"),
+        ("notify", "startup_failure", None, "expired"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -257,6 +306,99 @@ def test_parse_dataset_accepts_valid_shape_and_hashes_content() -> None:
             lambda d: d["cases"][0].__setitem__("distractor_changes", "README.md"),
             "distractor_changes must be a list",
         ),
+        (
+            lambda d: d["cases"][0].__setitem__("job_name", ""),
+            "job_name must be a non-empty string",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__("additional_jobs", "deploy"),
+            "additional_jobs must be a list",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__("additional_jobs", ["deploy"]),
+            "additional_jobs[0] must be an object",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__(
+                "additional_jobs", [{"conclusion": "success"}]
+            ),
+            "additional_jobs[0].name must be a non-empty string",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__(
+                "additional_jobs", [{"name": "build-and-test", "conclusion": "success"}]
+            ),
+            "duplicate job name 'build-and-test'",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__(
+                "additional_jobs",
+                [
+                    {"name": "lint", "conclusion": "success"},
+                    {"name": "lint", "conclusion": "skipped"},
+                ],
+            ),
+            "duplicate job name 'lint'",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__(
+                "additional_jobs", [{"name": "deploy", "conclusion": "weird"}]
+            ),
+            "is not one of",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__(
+                "additional_jobs",
+                [{"name": "deploy", "conclusion": "skipped", "log": "nope"}],
+            ),
+            "non-failed jobs cannot carry a log",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__(
+                "additional_jobs",
+                [
+                    {
+                        "name": "deploy",
+                        "conclusion": "success",
+                        "evidence_status": "expired",
+                    }
+                ],
+            ),
+            "non-failed jobs cannot carry an evidence_status",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__(
+                "additional_jobs",
+                [
+                    {
+                        "name": "deploy",
+                        "conclusion": "failure",
+                        "log": "failed",
+                        "evidence_status": "expired",
+                    }
+                ],
+            ),
+            "has a log but evidence_status='expired'",
+        ),
+        (
+            lambda d: d["cases"][0].__setitem__(
+                "additional_jobs", [{"name": "deploy", "conclusion": "failure"}]
+            ),
+            "has no log and evidence_status 'ok' must be one of",
+        ),
+        (
+            lambda d: d["cases"][1].__setitem__(
+                "additional_jobs", [{"name": "deploy", "conclusion": "success"}]
+            ),
+            "incomplete-evidence cases cannot carry additional jobs",
+        ),
+        (
+            lambda d: d["cases"][1].__setitem__(
+                "additional_jobs",
+                [{"name": "deploy", "conclusion": "failure", "log": "boom"}],
+            ),
+            "incomplete-evidence cases cannot carry additional jobs",
+        ),
         (lambda d: d["cases"].append("not an object"), "must be an object"),
     ],
 )
@@ -350,14 +492,18 @@ def test_baseline_metrics_are_truthfully_labeled(tmp_path: Path) -> None:
 
     usable = [case for case in dataset.cases if not case.incomplete_evidence]
     incomplete = [case for case in dataset.cases if case.incomplete_evidence]
+    no_change = [case for case in usable if case.planted_change is None]
+    localized = [case for case in usable if case.planted_change is not None]
     distractors = sum(len(case.distractor_changes) for case in dataset.cases)
     metrics = results["metrics"]
     assert metrics["cases"] == len(dataset.cases)
     assert metrics["classification_accuracy"] == 1.0
     assert metrics["root_cause_accuracy"] == 0.0
     assert metrics["root_cause_cases"] == len(usable)
-    assert metrics["commit_localization_cases"] == len(usable)
+    assert metrics["commit_localization_cases"] == len(localized) == 91
     assert metrics["commit_localization_accuracy"] == 1.0
+    assert metrics["no_change_cases"] == len(no_change) == 15
+    assert metrics["no_change_false_attribution_rate"] == 0.0
     assert (
         metrics["evidence_items_total"]
         == metrics["evidence_items_relevant"] + distractors
@@ -386,6 +532,9 @@ def test_baseline_metrics_are_truthfully_labeled(tmp_path: Path) -> None:
     assert results["by_subset"]["usable_evidence"]["root_cause_accuracy"] == 0.0
     assert results["by_subset"]["incomplete_evidence"]["cases"] == len(incomplete)
     assert results["by_subset"]["incomplete_evidence"]["root_cause_accuracy"] is None
+    assert results["by_subset"]["no_change"]["cases"] == len(no_change)
+    assert results["by_subset"]["no_change"]["classification_accuracy"] == 1.0
+    assert results["by_subset"]["no_change"]["root_cause_accuracy"] == 0.0
 
     outcomes = results["outcomes"]
     assert len(outcomes) == len(dataset.cases)
@@ -394,12 +543,21 @@ def test_baseline_metrics_are_truthfully_labeled(tmp_path: Path) -> None:
     assert all(o["result_status"] == "ok" for o in outcomes)
     assert all(o["report_status"] == "inconclusive" for o in outcomes)
     assert all(o["total_claims"] == 0 for o in outcomes)
+    assert all(o["change_attributed"] is False for o in outcomes)
+    cases_by_id = {case.id: case for case in dataset.cases}
+    for outcome in outcomes:
+        case = cases_by_id[outcome["case_id"]]
+        assert outcome["expected_change"] == (case.planted_change is not None)
+        if not case.incomplete_evidence and case.planted_change is None:
+            assert outcome["commit_localized"] is None
 
     text = format_benchmark_text(results)
     assert "Cairn benchmark (deterministic_baseline)" in text
     assert "Mode: deterministic_baseline (no model invoked" in text
     assert "Failure classification accuracy : 1.000" in text
     assert f"Root-cause accuracy             : 0.000 ({len(usable)} usable-evidence cases)" in text
+    assert "No-change false attribution" in text
+    assert f"({len(no_change)} usable cases without a planted change)" in text
     assert "Abstention (incomplete evidence): 1.000" in text
     assert "By category" in text
     assert "Note: " in text and "no model was invoked" in text
@@ -513,6 +671,132 @@ def test_collect_case_records_missing_log_statuses_and_issues() -> None:
             record.source_type == "github_diff"
             for record in collection.catalog.records
         )
+
+
+@pytest.mark.parametrize(
+    ("case_id", "job_names", "conclusions", "failed_names", "log_count", "category"),
+    [
+        (
+            "MULTI-01",
+            ["build", "deploy"],
+            ["failure", "skipped"],
+            ["build"],
+            1,
+            "build",
+        ),
+        (
+            "MULTI-02",
+            ["test (3.11)", "test (3.12)"],
+            ["failure", "success"],
+            ["test (3.11)"],
+            1,
+            "test",
+        ),
+        (
+            "MULTI-03",
+            ["install (ubuntu-latest, 3.11)", "install (ubuntu-latest, 3.12)"],
+            ["failure", "failure"],
+            ["install (ubuntu-latest, 3.11)", "install (ubuntu-latest, 3.12)"],
+            2,
+            "dependency",
+        ),
+        (
+            "MULTI-04",
+            ["build", "package"],
+            ["failure", "failure"],
+            ["build", "package"],
+            2,
+            "build",
+        ),
+        (
+            "MULTI-05",
+            ["test (ubuntu-latest, 3.12)", "test (windows-latest, 3.12)"],
+            ["failure", "timed_out"],
+            ["test (ubuntu-latest, 3.12)", "test (windows-latest, 3.12)"],
+            2,
+            "test",
+        ),
+        (
+            "MULTI-06",
+            ["integration (shard 1)", "integration (shard 2)"],
+            ["failure", "success"],
+            ["integration (shard 1)"],
+            1,
+            "flaky_network",
+        ),
+    ],
+)
+def test_collect_case_handles_multi_job_and_matrix_runs(
+    case_id: str,
+    job_names: list[str],
+    conclusions: list[str],
+    failed_names: list[str],
+    log_count: int,
+    category: str,
+) -> None:
+    dataset = load_dataset()
+    case = next(c for c in dataset.cases if c.id == case_id)
+    collection = collect_case(case)
+    assert collection.repository == SYNTHETIC_REPO
+    assert collection.collection_issues == ()
+
+    job_records = [
+        record for record in collection.catalog.records if record.source_type == "github_job"
+    ]
+    parsed_jobs = [
+        json.loads(collection.catalog.content_for(record.evidence_id) or "{}")
+        for record in job_records
+    ]
+    assert [job["name"] for job in parsed_jobs] == job_names
+    assert [job["conclusion"] for job in parsed_jobs] == conclusions
+
+    log_records = [
+        record for record in collection.catalog.records if record.source_type == "github_log"
+    ]
+    assert len(log_records) == log_count
+    assert all(record.collection_status in ("ok", "truncated") for record in log_records)
+    assert sorted(record.provenance["job"] for record in log_records) == sorted(failed_names)
+    assert [job["name"] for job in collection.workflow["failed_jobs"]] == failed_names
+
+    failed_ids = collection.refs["failed_job_ids"]
+    assert len(failed_ids) == len(failed_names)
+    for record in log_records:
+        assert any(record.source_id.endswith(f"/job/{job_id}") for job_id in failed_ids)
+    for record in job_records:
+        job = json.loads(collection.catalog.content_for(record.evidence_id) or "{}")
+        if job["conclusion"] not in ("failure", "timed_out", "startup_failure"):
+            assert not any(
+                log.source_id.endswith(f"/job/{job['id']}") for log in log_records
+            )
+
+    classification = classify_from_catalog(collection.catalog)
+    assert classification.category == category
+
+
+def test_collect_case_records_missing_extra_failed_job_log() -> None:
+    data = _dataset_dict()
+    case = next(c for c in data["cases"] if c["id"] == "SAMPLE-01")
+    case["additional_jobs"] = [
+        {
+            "name": "deploy",
+            "conclusion": "startup_failure",
+            "evidence_status": "missing",
+        }
+    ]
+    dataset = parse_dataset(data)
+    collection = collect_case(dataset.cases[0])
+    jobs = [
+        record for record in collection.catalog.records if record.source_type == "github_job"
+    ]
+    logs = [
+        record for record in collection.catalog.records if record.source_type == "github_log"
+    ]
+    assert len(jobs) == 2
+    statuses = sorted(record.collection_status for record in logs)
+    assert statuses == ["missing", "ok"]
+    missing = next(record for record in logs if record.collection_status == "missing")
+    assert missing.provenance["job"] == "deploy"
+    assert any("unavailable (missing)" in issue for issue in collection.collection_issues)
 
 
 def test_incomplete_cases_abstain(tmp_path: Path) -> None:
@@ -655,6 +939,10 @@ def test_live_benchmark_scores_custom_provider_and_labels_mode(tmp_path: Path) -
     assert metrics["classification_accuracy"] == 1.0
     assert metrics["root_cause_cases"] == 1
     assert metrics["root_cause_accuracy"] == 1.0
+    assert metrics["commit_localization_cases"] == 1
+    assert metrics["commit_localization_accuracy"] == 1.0
+    assert metrics["no_change_cases"] == 0
+    assert metrics["no_change_false_attribution_rate"] is None
     assert metrics["claim_counts"] == {
         "total": 1,
         "verified": 1,
@@ -680,6 +968,8 @@ def test_live_benchmark_scores_custom_provider_and_labels_mode(tmp_path: Path) -
     assert usable["root_cause_correct"] is True
     assert usable["root_cause_abstention_case"] is False
     assert usable["commit_localized"] is True
+    assert usable["expected_change"] is True
+    assert usable["change_attributed"] is False
     assert usable["report_status"] == "investigated"
     assert usable["result_status"] == "ok"
     assert usable["terminal_reason"] == "ok"
@@ -702,10 +992,105 @@ def test_live_benchmark_scores_custom_provider_and_labels_mode(tmp_path: Path) -
     assert results["by_subset"]["usable_evidence"]["inconclusive_rate"] == 0.0
     assert results["by_subset"]["incomplete_evidence"]["root_cause_accuracy"] is None
     assert results["by_subset"]["incomplete_evidence"]["inconclusive_rate"] == 1.0
+    assert results["by_subset"]["no_change"]["cases"] == 0
 
     text = format_benchmark_text(results)
     assert "Mode: live_model (provider=anthropic model=claude-sonnet-4-5)" in text
     assert "opt-in and non-deterministic" in text
+
+
+def _attribution_responder(messages: list[Message]) -> LLMResponse:
+    prompt = messages[1].content or ""
+    match = _LOG_EVIDENCE_RE.search(prompt)
+    assert match is not None
+    log_id = match.group(1)
+    if "packages.acme.internal" in prompt:
+        diff_match = _DIFF_EVIDENCE_RE.search(prompt)
+        assert diff_match is not None
+        draft: dict[str, Any] = {
+            "summary": (
+                "The DNS lookup for packages.acme.internal failed; a recent README "
+                "change is blamed as the cause."
+            ),
+            "claims": [
+                {
+                    "statement": (
+                        "The build log reports that packages.acme.internal could not "
+                        "be resolved."
+                    ),
+                    "claim_type": "observation",
+                    "evidence_ids": [log_id],
+                    "confidence": 0.8,
+                }
+            ],
+            "hypotheses": [
+                {
+                    "statement": "The README change caused the DNS failure.",
+                    "kind": "root_cause",
+                    "evidence_ids": [diff_match.group(1)],
+                    "claim_ids": ["CL-01"],
+                    "explanation": (
+                        "The README diff exists in the same commit as the DNS failure."
+                    ),
+                    "confidence": 0.6,
+                }
+            ],
+            "recommended_next_steps": [
+                {"step": "Revert the README change.", "evidence_ids": [diff_match.group(1)]}
+            ],
+        }
+    else:
+        draft = {
+            "summary": (
+                "The integration run lost its database connection, which looks like a "
+                "transient network reset rather than a code change."
+            ),
+            "claims": [
+                {
+                    "statement": "The log reports that the database connection was reset.",
+                    "claim_type": "observation",
+                    "evidence_ids": [log_id],
+                    "confidence": 0.8,
+                }
+            ],
+            "hypotheses": [],
+            "recommended_next_steps": [{"step": "Re-run the integration suite."}],
+        }
+    return final_response(json.dumps(draft))
+
+
+def test_live_benchmark_measures_no_change_false_attribution(tmp_path: Path) -> None:
+    dataset = load_dataset()
+    settings = _settings(tmp_path, provider="anthropic", model="claude-sonnet-4-5")
+    provider = _StubLiveProvider(responder=_attribution_responder)
+    results = run_benchmark(
+        dataset,
+        live=True,
+        provider=provider,
+        settings=settings,
+        case_ids=["NET-01", "NET-02"],
+    )
+    metrics = results["metrics"]
+    assert metrics["cases"] == 2
+    assert metrics["classification_accuracy"] == 1.0
+    assert metrics["commit_localization_cases"] == 0
+    assert metrics["commit_localization_accuracy"] is None
+    assert metrics["no_change_cases"] == 2
+    assert metrics["no_change_false_attribution_rate"] == 0.5
+
+    outcomes = {outcome["case_id"]: outcome for outcome in results["outcomes"]}
+    blamed = outcomes["NET-01"]
+    assert blamed["expected_change"] is False
+    assert blamed["commit_localized"] is None
+    assert blamed["change_attributed"] is True
+    not_blamed = outcomes["NET-02"]
+    assert not_blamed["expected_change"] is False
+    assert not_blamed["commit_localized"] is None
+    assert not_blamed["change_attributed"] is False
+
+    assert results["by_subset"]["no_change"]["cases"] == 2
+    assert results["by_subset"]["no_change"]["root_cause_cases"] == 2
+    assert results["by_subset"]["no_change"]["root_cause_accuracy"] == 0.0
 
 
 def test_live_benchmark_counts_tool_execution_failures(tmp_path: Path) -> None:

@@ -629,10 +629,10 @@ def test_benchmark_run_json_filters_and_output(
     assert payload["mode"] == "deterministic_baseline"
     assert payload["live_model"] is False
     assert payload["dataset"]["synthetic"] is True
-    assert payload["dataset"]["cases_evaluated"] == 11
+    assert payload["dataset"]["cases_evaluated"] == 13
     assert payload["dataset"]["cases_total"] >= 50
     assert list(payload["by_category"]) == ["test"]
-    assert payload["metrics"]["cases"] == 11
+    assert payload["metrics"]["cases"] == 13
     assert payload["metrics"]["classification_accuracy"] == 1.0
     assert payload["metrics"]["root_cause_accuracy"] == 0.0
     assert payload["metrics"]["unsupported_claim_rate"] is None
@@ -641,7 +641,7 @@ def test_benchmark_run_json_filters_and_output(
     assert payload["metrics"]["tool_execution_failures"] == 0
     assert "deterministic_baseline" in payload["note"]
     assert "no model was invoked" in payload["note"]
-    assert len(payload["outcomes"]) == 11
+    assert len(payload["outcomes"]) == 13
     assert all(o["transcript_mode"] == "deterministic_baseline" for o in payload["outcomes"])
     assert all(o["model_called"] is False for o in payload["outcomes"])
 

@@ -32,6 +32,8 @@ def add(
     distractors: list[tuple[str, str]] | None = None,
     evidence_status: str = "ok",
     incomplete: bool = False,
+    job_name: str | None = None,
+    additional_jobs: list[dict] | None = None,
 ) -> None:
     case: dict = {
         "id": case_id,
@@ -53,7 +55,26 @@ def add(
         case["distractor_changes"] = [
             {"file_path": path, "patch": patch} for path, patch in distractors
         ]
+    if job_name is not None:
+        case["job_name"] = job_name
+    if additional_jobs:
+        case["additional_jobs"] = additional_jobs
     CASES.append(case)
+
+
+def extra_job(
+    name: str,
+    conclusion: str = "failure",
+    log: str | None = None,
+    evidence_status: str = "ok",
+) -> dict:
+    """Describe an additional synthetic job (matrix leg or downstream job)."""
+    entry: dict = {"name": name, "conclusion": conclusion}
+    if log is not None:
+        entry["log"] = log
+    if evidence_status != "ok":
+        entry["evidence_status"] = evidence_status
+    return entry
 
 
 README = ("README.md", "@@ -1,2 +1,2 @@\n-Install with pip.\n+Install with pip or uv.")
@@ -1104,6 +1125,951 @@ add(
 )
 
 # --------------------------------------------------------------------------- #
+# Static analysis failures (STATIC-01..STATIC-08)
+# --------------------------------------------------------------------------- #
+add(
+    "STATIC-01",
+    "static_analysis",
+    "ruff reports an undefined name",
+    "SARIF report: ruff.sarif\n"
+    "tool: Ruff 0.8.4\n"
+    "schema version: 2.1.0\n"
+    "runs: 1\n"
+    "results: 2, errors: 1, warnings: 1, notes: 0, none: 0\n"
+    "1. [error] F821 at src/app.py:12:5\n"
+    "2. [warning] E501 at src/app.py:20:89\n",
+    "The change in src/app.py calls load_config() without importing or defining it, "
+    "so Ruff reports F821 undefined name.",
+    "Import or define load_config in src/app.py.",
+    [["ruff", "f821", "undefined name"], ["load_config"],
+     ["src/app.py", "app.py", "import", "defined"]],
+    change=(
+        "src/app.py",
+        "@@ -10,2 +10,2 @@\n-    cfg = load_settings()\n+    cfg = load_config()",
+    ),
+    distractors=[README, CHANGELOG],
+)
+add(
+    "STATIC-02",
+    "static_analysis",
+    "eslint rejects an unused prop",
+    "SARIF report: eslint.sarif\n"
+    "tool: ESLint 9.12.0\n"
+    "schema version: 2.1.0\n"
+    "runs: 1\n"
+    "results: 3, errors: 1, warnings: 2, notes: 0, none: 0\n"
+    "1. [error] no-unused-vars at src/ui/button.tsx:4:7\n"
+    "2. [warning] react/jsx-key at src/ui/list.tsx:18:9\n",
+    "The change added an onClick prop to Button without using it, so ESLint reports "
+    "no-unused-vars for src/ui/button.tsx.",
+    "Use the onClick prop in Button or remove it from the props type.",
+    [["eslint", "no-unused-vars", "unused"], ["button.tsx", "onclick", "prop"],
+     ["lint", "src/ui", "error"]],
+    change=(
+        "src/ui/button.tsx",
+        "@@ -3,2 +3,2 @@\n-export function Button({ label, variant }: Props) {\n"
+        "+export function Button({ label, variant, onClick }: Props) {",
+    ),
+    distractors=[DOCS],
+)
+add(
+    "STATIC-03",
+    "static_analysis",
+    "shellcheck rejects an unquoted rsync variable",
+    "SARIF report: shellcheck.sarif\n"
+    "tool: ShellCheck 0.10.0\n"
+    "schema version: 2.1.0\n"
+    "runs: 1\n"
+    "results: 2, errors: 1, warnings: 1, notes: 0, none: 0\n"
+    "1. [error] SC2086 at scripts/deploy.sh:14:18\n"
+    "2. [warning] SC2155 at scripts/deploy.sh:9:5\n",
+    "The change removed quotes around $BUILD_DIR and $TARGET in scripts/deploy.sh, so "
+    "ShellCheck reports SC2086 and the deploy step fails.",
+    "Quote the rsync paths in scripts/deploy.sh.",
+    [["shellcheck", "sc2086"], ["deploy.sh", "quoted", "unquoted", "variable"],
+     ["word splitting", "globbing", "quote", "rsync"]],
+    change=(
+        "scripts/deploy.sh",
+        '@@ -13,2 +13,2 @@\n-  rsync -a "$BUILD_DIR/" "$TARGET/"\n'
+        "+  rsync -a $BUILD_DIR/ $TARGET/",
+    ),
+    distractors=[README],
+)
+add(
+    "STATIC-04",
+    "static_analysis",
+    "bandit flags a shell=True subprocess",
+    "SARIF report: bandit.sarif\n"
+    "tool: Bandit 1.7.9\n"
+    "schema version: 2.1.0\n"
+    "runs: 1\n"
+    "results: 1, errors: 1, warnings: 0, notes: 0, none: 0\n"
+    "1. [error] B602 at src/runner.py:41:5\n",
+    "The change builds a command string from tool and target and runs it with "
+    "shell=True, which Bandit flags as B602.",
+    "Pass the command as an argument list without shell=True in src/runner.py.",
+    [["bandit", "b602"], ["subprocess", "shell=true", "runner.py"],
+     ["command injection", "untrusted", "shell"]],
+    change=(
+        "src/runner.py",
+        '@@ -40,2 +40,2 @@\n-    subprocess.run([tool, "--check", target], check=True)\n'
+        '+    subprocess.run(f"{tool} --check {target}", shell=True, check=True)',
+    ),
+    distractors=[CHANGELOG],
+)
+add(
+    "STATIC-05",
+    "static_analysis",
+    "semgrep finds a hardcoded secret in settings",
+    "SARIF report: semgrep.sarif\n"
+    "tool: Semgrep 1.90.0\n"
+    "schema version: 2.1.0\n"
+    "runs: 1\n"
+    "results: 2, errors: 1, warnings: 1, notes: 0, none: 0\n"
+    "1. [error] python.lang.security.hardcoded-secret at config/settings.py:22:12\n"
+    "2. [warning] generic.secrets.security.detected-private-key at config/settings.py:30:1\n",
+    "The change replaces the environment lookup for API_KEY in config/settings.py with "
+    "a hardcoded value, which Semgrep flags as a hardcoded secret.",
+    "Read API_KEY from the environment instead of a literal in config/settings.py.",
+    [["semgrep", "hardcoded", "secret"], ["settings.py", "api_key", "literal"],
+     ["config", "environment", "credential"]],
+    change=(
+        "config/settings.py",
+        '@@ -21,1 +21,1 @@\n-API_KEY = os.environ["API_KEY"]\n'
+        '+API_KEY = "hardcoded-token-value"',
+    ),
+    distractors=[README, DOCS],
+)
+add(
+    "STATIC-06",
+    "static_analysis",
+    "hadolint rejects an unpinned apt package",
+    "SARIF report: hadolint.sarif\n"
+    "tool: Hadolint 2.12.0\n"
+    "schema version: 2.1.0\n"
+    "runs: 1\n"
+    "results: 2, errors: 1, warnings: 1, notes: 0, none: 0\n"
+    "1. [error] DL3008 at Dockerfile:18:1\n"
+    "2. [warning] DL3059 at Dockerfile:24:1\n",
+    "The change removed the version pin from the apt-get install of libpq-dev in the "
+    "Dockerfile, so Hadolint reports DL3008.",
+    "Pin the libpq-dev version in the Dockerfile RUN step.",
+    [["hadolint", "dl3008"], ["apt-get", "libpq-dev", "version", "pin"],
+     ["dockerfile", "package", "install"]],
+    change=(
+        "Dockerfile",
+        "@@ -17,2 +17,2 @@\n-RUN apt-get install -y libpq-dev=15.4-1\n"
+        "+RUN apt-get install -y libpq-dev",
+    ),
+    distractors=[README],
+)
+add(
+    "STATIC-07",
+    "static_analysis",
+    "stylelint flags a pre-existing invalid color after upgrade",
+    "SARIF report: stylelint.sarif\n"
+    "tool: Stylelint 16.9.0\n"
+    "schema version: 2.1.0\n"
+    "runs: 1\n"
+    "results: 2, errors: 1, warnings: 1, notes: 0, none: 0\n"
+    "1. [error] color-no-invalid-hex at web/styles.css:12:10\n"
+    "2. [warning] declaration-block-no-duplicate-properties at web/styles.css:18:3\n",
+    "Stylelint was upgraded to 16.9.0 on the runner; its stricter "
+    "color-no-invalid-hex rule rejects the pre-existing three-digit #12 pattern in "
+    "web/styles.css. No repository change caused this failure.",
+    "Fix the color literal in web/styles.css or pin Stylelint to the previously used "
+    "version.",
+    [["stylelint", "color-no-invalid-hex"], ["styles.css", "hex", "#12", "color"],
+     ["upgrade", "upgraded", "new rule", "toolchain", "pre-existing"]],
+    distractors=[README, DOCS],
+)
+add(
+    "STATIC-08",
+    "static_analysis",
+    "checkov flags a public S3 ACL",
+    "SARIF report: checkov.sarif\n"
+    "tool: Checkov 3.2.20\n"
+    "schema version: 2.1.0\n"
+    "runs: 1\n"
+    "results: 2, errors: 1, warnings: 1, notes: 0, none: 0\n"
+    "1. [error] CKV_AWS_20 at infra/main.tf:14:1\n"
+    "2. [warning] CKV_AWS_21 at infra/main.tf:22:1\n",
+    "The change sets the S3 bucket ACL in infra/main.tf to public-read, which Checkov "
+    "flags as CKV_AWS_20.",
+    "Restore a private ACL for the bucket in infra/main.tf.",
+    [["checkov", "ckv_aws_20"], ["s3", "acl", "public-read", "public"],
+     ["main.tf", "bucket", "terraform"]],
+    change=(
+        "infra/main.tf",
+        '@@ -13,2 +13,2 @@\n-  acl    = "private"\n+  acl    = "public-read"',
+    ),
+    distractors=[CHANGELOG],
+)
+
+# --------------------------------------------------------------------------- #
+# Flaky / network failures (NET-01..NET-08)
+# --------------------------------------------------------------------------- #
+add(
+    "NET-01",
+    "flaky_network",
+    "DNS lookup fails for the package mirror",
+    "curl -fsSL https://packages.acme.internal/bootstrap.sh -o bootstrap.sh\n"
+    "curl: (6) Could not resolve host: packages.acme.internal\n"
+    "Error: bootstrap download failed\n",
+    "The runner could not resolve packages.acme.internal because of a transient DNS "
+    "resolver outage on the upstream mirror. No repository change caused it.",
+    "Re-run after the DNS outage clears or point the mirror at a healthy resolver.",
+    [["dns", "resolve host", "resolver"], ["packages.acme.internal", "mirror", "upstream"],
+     ["outage", "incident", "transient"]],
+    distractors=[README, CHANGELOG],
+)
+add(
+    "NET-02",
+    "flaky_network",
+    "database connection reset during integration run",
+    "python -m integration.run --suite billing\n"
+    'psycopg2.OperationalError: connection to server at "db" (10.0.0.5), port 5432 '
+    "failed: Connection reset by peer\n"
+    "Error: integration runner exited with status 1\n",
+    "The integration runner's connection to the postgres service at db:5432 was reset "
+    "mid-query by a transient network interruption.",
+    "Re-run the integration suite; if resets persist, check the database proxy and "
+    "network health.",
+    [["connection reset", "reset by peer", "econnreset"],
+     ["database", "postgres", "db", "5432"],
+     ["transient", "network", "flaky", "outage"]],
+    distractors=[DOCS],
+)
+add(
+    "NET-03",
+    "flaky_network",
+    "npm install times out contacting the registry",
+    "npm http fetch GET 200 https://registry.npmjs.org/react 1520ms\n"
+    "npm error code ETIMEDOUT\n"
+    "npm error network request to https://registry.npmjs.org/@acme%2fui failed, "
+    "reason: connect ETIMEDOUT 104.16.0.35:443\n"
+    "npm error network This is a problem related to network connectivity.\n",
+    "The .npmrc change lowered fetch-retries to 0 and fetch-timeout to 500 ms, so the "
+    "npm registry request timed out with ETIMEDOUT.",
+    "Restore reasonable fetch-retries and fetch-timeout values in .npmrc.",
+    [["npm", "registry", "etimedout"], ["timeout", "etimedout", "network request"],
+     [".npmrc", "fetch-retries", "fetch-timeout", "500"]],
+    change=(
+        ".npmrc",
+        "@@ -1,2 +1,2 @@\n-fetch-retries=5\n-fetch-timeout=60000\n"
+        "+fetch-retries=0\n+fetch-timeout=500",
+    ),
+    distractors=[README, LINTS],
+)
+add(
+    "NET-04",
+    "flaky_network",
+    "healthcheck exceeds its client deadline",
+    "go run ./cmd/healthcheck --url http://api:8080/health\n"
+    'healthcheck: Get "http://api:8080/health": context deadline exceeded '
+    "(Client.Timeout exceeded while awaiting headers)\n"
+    "Error: healthcheck failed\n",
+    "The change in cmd/healthcheck/main.go reduced the client timeout from 30s to 1s, "
+    "so the health request exceeds its context deadline.",
+    "Restore a sensible timeout for the api healthcheck in cmd/healthcheck/main.go.",
+    [["healthcheck", "health", "api"], ["deadline", "timeout"],
+     ["1s", "one second", "timeout := 1", "main.go", "reduced"]],
+    change=(
+        "cmd/healthcheck/main.go",
+        "@@ -12,1 +12,1 @@\n-\ttimeout := 30 * time.Second\n+\ttimeout := 1 * time.Second",
+    ),
+    distractors=[README],
+)
+add(
+    "NET-05",
+    "flaky_network",
+    "upstream returns 503 during smoke test",
+    "curl -fsS https://api.acme.example/health\n"
+    "HTTP/1.1 503 Service Unavailable\n"
+    "Error: smoke test failed: upstream returned 503\n",
+    "The api.acme.example upstream returned 503 Service Unavailable during the smoke "
+    "test because of an upstream outage. No repository change caused it.",
+    "Wait for the upstream service to recover and re-run the smoke test.",
+    [["503", "service unavailable"], ["upstream", "api", "health"],
+     ["outage", "incident", "transient"]],
+    distractors=[CHANGELOG, DOCS],
+)
+add(
+    "NET-06",
+    "flaky_network",
+    "pip download hits a TLS handshake timeout",
+    "Collecting requests==2.32.3\n"
+    "  Downloading requests-2.32.3-py3-none-any.whl (64 kB)\n"
+    "pip._vendor.urllib3.exceptions.ReadTimeoutError: HTTPSConnectionPool("
+    "host='files.pythonhosted.org', port=443): Read timed out.\n"
+    "ERROR: Exception:\n"
+    "Traceback (most recent call last):\n"
+    "TLS handshake timeout\n",
+    "The download from files.pythonhosted.org failed with a transient TLS handshake "
+    "timeout and read timeout.",
+    "Re-run the install with network retries; if it persists, check the proxy and "
+    "mirror.",
+    [["tls handshake", "read timeout", "tls"],
+     ["files.pythonhosted.org", "pypi", "network"],
+     ["transient", "network", "timeout", "outage"]],
+    distractors=[README],
+)
+add(
+    "NET-07",
+    "flaky_network",
+    "flaky checkout test fails once and passes on retry",
+    "pytest -q tests/test_checkout.py --reruns 2\n"
+    "Flaky test detected: tests/test_checkout.py::test_currency_rounding failed on "
+    "attempt 1 and passed on attempt 2\n",
+    "tests/test_checkout.py::test_currency_rounding is flaky and failed on the first "
+    "attempt before passing on retry because of a timing race.",
+    "Stabilize the rounding test's timing/rounding dependency and re-run the suite.",
+    [["flaky", "retry", "reruns"], ["test_currency_rounding", "rounding", "checkout"],
+     ["timing", "race", "intermittent", "passed on retry"]],
+    distractors=[DOCS],
+)
+add(
+    "NET-08",
+    "flaky_network",
+    "batch upload hits the API rate limit",
+    "POST https://api.acme.example/v1/batch -> 429 Too Many Requests\n"
+    'body: {"error": "rate limit exceeded, retry after 60s"}\n'
+    "Error: batch upload failed: HTTP 429\n",
+    "The retry change in src/client/retry.py set MAX_ATTEMPTS to 1 and backoff to 0, "
+    "so the batch upload immediately hits 429 Too Many Requests.",
+    "Restore retry attempts and exponential backoff in src/client/retry.py.",
+    [["429", "rate limit", "too many requests"], ["batch", "api", "client"],
+     ["max_attempts", "backoff", "retry", "retries"]],
+    change=(
+        "src/client/retry.py",
+        "@@ -8,2 +8,2 @@\n-MAX_ATTEMPTS = 5\n-BACKOFF_SECONDS = 2.0\n"
+        "+MAX_ATTEMPTS = 1\n+BACKOFF_SECONDS = 0.0",
+    ),
+    distractors=[README, LINTS],
+)
+
+# --------------------------------------------------------------------------- #
+# Permission / authentication failures (PERM-01..PERM-08)
+# --------------------------------------------------------------------------- #
+add(
+    "PERM-01",
+    "permissions",
+    "workflow token cannot comment on an issue",
+    "gh issue comment 42 --repo acme/app --body \"Deploy finished\"\n"
+    "HTTP 403: Resource not accessible by integration "
+    "(https://api.github.com/repos/acme/app/issues/42/comments)\n"
+    "Error: failed to post issue comment\n",
+    "The deploy workflow change narrowed its permissions to issues: read, so "
+    "GITHUB_TOKEN gets 403 Resource not accessible by integration when commenting.",
+    "Restore issues: write on the deploy workflow job that posts the comment.",
+    [["issues", "comment"], ["permission", "resource not accessible", "403", "integration"],
+     ["workflow", "github_token", "token", "issues: read"]],
+    change=(
+        ".github/workflows/deploy.yml",
+        "@@ -4,2 +4,2 @@\n permissions:\n-  issues: write\n+  issues: read",
+    ),
+    distractors=[README],
+)
+add(
+    "PERM-02",
+    "permissions",
+    "git clone fails without credentials",
+    "git clone https://github.com/acme/private-tools.git\n"
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n"
+    "Error: clone failed\n",
+    "The setup script switched the private-tools remote from SSH to HTTPS, so git has "
+    "no username or token and terminal prompts are disabled.",
+    "Use the SSH remote or configure a token for the HTTPS clone in scripts/setup.sh.",
+    [["git clone", "clone"], ["username", "credentials", "terminal prompts", "token"],
+     ["https", "ssh", "setup.sh", "remote"]],
+    change=(
+        "scripts/setup.sh",
+        "@@ -3,1 +3,1 @@\n-git clone git@github.com:acme/private-tools.git\n"
+        "+git clone https://github.com/acme/private-tools.git",
+    ),
+    distractors=[CHANGELOG],
+)
+add(
+    "PERM-03",
+    "permissions",
+    "SSH deploy key is rejected on prod host",
+    "ssh -o StrictHostKeyChecking=no deploy@prod.example.com 'systemctl restart api'\n"
+    "deploy@prod.example.com: Permission denied (publickey).\n"
+    "Error: ssh command exited with status 255\n",
+    "The deploy key for prod.example.com was rotated or expired, so SSH authentication "
+    "fails with Permission denied (publickey). No repository change caused it.",
+    "Update the deploy key secret with the current key for prod.example.com.",
+    [["ssh", "publickey", "deploy key"],
+     ["permission denied", "rejected", "authentication"],
+     ["rotated", "expired", "host", "prod"]],
+    distractors=[README, DOCS],
+)
+add(
+    "PERM-04",
+    "permissions",
+    "docker push denied by the registry",
+    "docker push ghcr.io/acme/api:1.8.0\n"
+    "denied: requested access to the resource is denied\n"
+    "ERROR: failed to push image\n",
+    "The release workflow change reduced packages permission to read, so GITHUB_TOKEN "
+    "is refused when pushing ghcr.io/acme/api:1.8.0.",
+    "Restore packages: write for the release job that pushes to ghcr.io.",
+    [["docker push", "ghcr", "image", "registry"], ["denied", "access", "permission"],
+     ["packages", "workflow", "token", "release.yml"]],
+    change=(
+        ".github/workflows/release.yml",
+        "@@ -6,2 +6,2 @@\n permissions:\n-      packages: write\n+      packages: read",
+    ),
+    distractors=[README],
+)
+add(
+    "PERM-05",
+    "permissions",
+    "AWS upload denied after role policy change",
+    "aws s3 cp dist/app.tar.gz s3://acme-releases/app.tar.gz\n"
+    "upload failed: dist/app.tar.gz to s3://acme-releases/app.tar.gz An error occurred "
+    "(AccessDenied) when calling the PutObject operation: Access Denied\n"
+    "Error: aws s3 cp exited with 1\n",
+    "The OIDC role policy was changed out of band and no longer allows s3:PutObject on "
+    "acme-releases, so the AWS upload fails with AccessDenied. No repository change "
+    "caused it.",
+    "Restore s3:PutObject permission on the deploy role policy in IAM.",
+    [["aws", "s3", "putobject"], ["accessdenied", "access denied", "denied"],
+     ["role", "policy", "iam", "oidc"]],
+    distractors=[CHANGELOG],
+)
+add(
+    "PERM-06",
+    "permissions",
+    "npm publish fails with 401 unauthorized",
+    "npm publish --provenance\n"
+    "npm error code E401\n"
+    "npm error 401 Unauthorized - PUT https://registry.npmjs.org/@acme%2fui\n"
+    "npm error Incorrect or missing password.\n",
+    "The .npmrc change points _authToken at NPM_PUBLISH_TOKEN, which is not set in the "
+    "workflow, so npm publish gets 401 Unauthorized.",
+    "Reference NPM_TOKEN in .npmrc or set NPM_PUBLISH_TOKEN in the workflow.",
+    [["npm publish", "npm"], ["401", "unauthorized", "authentication", "token"],
+     ["npmrc", "npm_publish_token", "env", "secret"]],
+    change=(
+        ".npmrc",
+        "@@ -1,1 +1,1 @@\n-//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n"
+        "+//registry.npmjs.org/:_authToken=${NPM_PUBLISH_TOKEN}",
+    ),
+    distractors=[README, CHANGELOG],
+)
+add(
+    "PERM-07",
+    "permissions",
+    "config install fails with permission denied",
+    "install -m 640 build/app.conf /etc/acme/app.conf\n"
+    "install: cannot create regular file '/etc/acme/app.conf': Permission denied\n"
+    "Error: deploy step failed\n",
+    "The deploy workflow change removed sudo from the install command, so the runner "
+    "user cannot write /etc/acme/app.conf and gets Permission denied.",
+    "Run the install with sudo or install into a user-writable config directory.",
+    [["permission denied", "not permitted", "write"],
+     ["/etc/acme", "app.conf", "config"], ["sudo", "root", "user", "owner"]],
+    change=(
+        ".github/workflows/deploy.yml",
+        "@@ -18,2 +18,2 @@\n-      - run: sudo install -m 640 build/app.conf /etc/acme/app.conf\n"
+        "+      - run: install -m 640 build/app.conf /etc/acme/app.conf",
+    ),
+    distractors=[DOCS],
+)
+add(
+    "PERM-08",
+    "permissions",
+    "git fetch fails with bad credentials",
+    "git fetch origin main\n"
+    "remote: Invalid username or password.\n"
+    "fatal: Authentication failed for 'https://github.com/acme/app.git/'\n"
+    "Error: fetch failed\n",
+    "The personal access token used for git fetch was rotated or revoked, so GitHub "
+    "rejects it with Authentication failed and Invalid username or password. No "
+    "repository change caused it.",
+    "Update the checkout token secret with a valid personal access token.",
+    [["git fetch", "fetch"],
+     ["authentication", "invalid username", "credentials", "bad credentials"],
+     ["pat", "token", "rotated", "revoked", "expired", "secret"]],
+    distractors=[DOCS, CHANGELOG],
+)
+
+# --------------------------------------------------------------------------- #
+# Cache failures (CACHE-01..CACHE-08)
+# --------------------------------------------------------------------------- #
+add(
+    "CACHE-01",
+    "cache",
+    "actions/cache restore fails with a service error",
+    "Run actions/cache@v4\n"
+    "with:\n"
+    "  path: ~/.cache/pip\n"
+    "  key: pip-Linux-python3.12-9f2c\n"
+    "Error: Cache service responded with 503 during restore of key "
+    "pip-Linux-python3.12-9f2c\n"
+    "Error: Failed to restore cache\n",
+    "The GitHub cache service returned 503 during restore of the pip cache key "
+    "pip-Linux-python3.12-9f2c, so the cache restore step failed during a service "
+    "outage. No repository change caused it.",
+    "Re-run the job once the cache service recovers.",
+    [["cache service", "cache", "restore"], ["503", "unavailable", "error", "outage"],
+     ["pip", "key", "runner", "actions/cache"]],
+    distractors=[README],
+)
+add(
+    "CACHE-02",
+    "cache",
+    "cache save cannot reserve a shared key",
+    "Post Run actions/cache@v4\n"
+    "Warning: Failed to save cache: Unable to reserve cache with key pnpm-store-main, "
+    "another job may be creating this cache.\n"
+    "Error: Process completed with exit code 1.\n",
+    "The workflow cache key was changed to pnpm-store-${{ github.ref_name }}, so "
+    "concurrent matrix jobs race to reserve the same key pnpm-store-main and the cache "
+    "save fails.",
+    "Include a lockfile hash or matrix suffix in the cache key in .github/workflows/ci.yml.",
+    [["cache", "reserve", "save"],
+     ["key", "pnpm-store-main", "concurrent", "another job"],
+     ["lockfile", "hash", "workflow", "ci.yml"]],
+    change=(
+        ".github/workflows/ci.yml",
+        "@@ -30,2 +30,2 @@\n-          key: pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}\n"
+        "+          key: pnpm-store-${{ github.ref_name }}",
+    ),
+    distractors=[README],
+)
+add(
+    "CACHE-03",
+    "cache",
+    "cache restore cannot find the hardcoded archive",
+    "Run actions/cache@v4\n"
+    "Error: Failed to restore cache: cache archive not found for key cargo-Linux-2f9a\n"
+    "Error: Process completed with exit code 1.\n",
+    "The workflow change replaced the Cargo.lock hash with the hardcoded key "
+    "cargo-Linux-2f9a, so no cache archive exists for that key and restore fails.",
+    "Restore the Cargo.lock hash in the cache key in .github/workflows/ci.yml.",
+    [["cache", "restore"], ["cargo", "cache archive", "key", "2f9a"],
+     ["hardcoded", "missing", "workflow", "ci.yml"]],
+    change=(
+        ".github/workflows/ci.yml",
+        "@@ -40,2 +40,2 @@\n-          key: cargo-Linux-${{ hashFiles('Cargo.lock') }}\n"
+        "+          key: cargo-Linux-2f9a",
+    ),
+    distractors=[CHANGELOG],
+)
+add(
+    "CACHE-04",
+    "cache",
+    "corrupted cache archive fails tar restore",
+    "Run actions/cache@v4\n"
+    "/usr/bin/tar: Unexpected EOF in archive\n"
+    "/usr/bin/tar: Error is not recoverable: exiting now\n"
+    "Error: Failed to restore cache: cache archive is corrupt\n",
+    "The cached archive for the current key was truncated during upload, so tar hits "
+    "Unexpected EOF and restore fails because the cache archive is corrupt.",
+    "Bump the cache key version to discard the corrupt entry and re-run the job.",
+    [["cache", "archive", "corrupt"], ["tar", "unexpected eof", "restore"],
+     ["key", "entry", "transient"]],
+    distractors=[CHANGELOG],
+)
+add(
+    "CACHE-05",
+    "cache",
+    "cache key contains reserved characters",
+    "Error: Invalid cache key: key contains reserved characters (spaces or commas)\n"
+    'Error: Unable to reserve cache with key "build cache main"\n',
+    "The workflow change introduced a space into the cache key (build cache main), so "
+    "the cache action rejects the key as invalid and cannot reserve it.",
+    "Remove the space from the cache key in .github/workflows/ci.yml.",
+    [["cache key", "invalid"], ["reserved", "space", "characters"],
+     ["workflow", "key", "yaml", "ci.yml"]],
+    change=(
+        ".github/workflows/ci.yml",
+        "@@ -22,1 +22,1 @@\n-          key: build-cache-${{ github.ref_name }}\n"
+        "+          key: build cache ${{ github.ref_name }}",
+    ),
+    distractors=[DOCS],
+)
+add(
+    "CACHE-06",
+    "cache",
+    "Go build fails without a GOCACHE directory",
+    "go build ./...\n"
+    "go: build cache is required, but could not be located: GOCACHE is not defined "
+    "and neither $XDG_CACHE_HOME nor\n"
+    "$HOME/.cache/go-build exist\n"
+    "Error: Process completed with exit code 1\n",
+    "The workflow change removed the environment block that set GOCACHE, so go build "
+    "finds no build cache directory and fails because the build cache is required.",
+    "Restore the GOCACHE environment variable or a cache setup step in .github/workflows/ci.yml.",
+    [["gocache", "build cache", "go"],
+     ["not defined", "not exist", "missing", "required"],
+     ["workflow", "runner", "env", "ci.yml"]],
+    change=(
+        ".github/workflows/ci.yml",
+        "@@ -15,3 +15,1 @@\n       - run: go build ./...\n-        env:\n"
+        "-          GOCACHE: ${{ runner.temp }}/go-cache",
+    ),
+    distractors=[README],
+)
+add(
+    "CACHE-07",
+    "cache",
+    "self-hosted cache backend is unreachable",
+    "Restoring build cache from https://cache.acme.internal/artifacts\n"
+    "ERROR: cache backend unavailable: dial tcp cache.acme.internal:443: connect: "
+    "connection refused\n"
+    "Error: failed to restore cache\n",
+    "The self-hosted cache backend at cache.acme.internal refused connections because "
+    "of a service outage, so restoring the build cache fails. No repository change "
+    "caused it.",
+    "Wait for the cache backend outage to clear or fail over to the secondary cache.",
+    [["cache backend", "cache", "self-hosted"],
+     ["unavailable", "connection refused", "unreachable"],
+     ["cache.acme.internal", "outage", "network", "runner"]],
+    distractors=[README, DOCS],
+)
+add(
+    "CACHE-08",
+    "cache",
+    "remote Gradle build cache returns 500",
+    "> Task :app:compileJava FAILED\n"
+    "Could not load entry 7f2a from remote build cache: build cache backend returned 500\n"
+    "Error: failed to restore build cache\n",
+    "The remote Gradle build cache backend returned 500 when loading entry 7f2a, so "
+    "the compileJava task cannot restore its build cache. No repository change caused "
+    "it.",
+    "Re-run once the remote build cache backend is healthy; disable remote caching "
+    "temporarily if the outage continues.",
+    [["build cache", "remote", "gradle"], ["500", "backend", "error", "server"],
+     ["compilejava", "entry", "7f2a"]],
+    distractors=[CHANGELOG],
+)
+
+# --------------------------------------------------------------------------- #
+# Resource / concurrency limit failures (RES-01..RES-08)
+# --------------------------------------------------------------------------- #
+add(
+    "RES-01",
+    "resource_limit",
+    "deployment canceled by concurrency limit",
+    "Run deploy script\n"
+    "Error: concurrency limit exceeded for group deploy-production (max 1 running, 2 "
+    "pending)\n"
+    "The job was canceled because a higher priority waiting request for "
+    "deploy-production exists\n",
+    "An overlapping deploy run held the deploy-production concurrency group, so this "
+    "run was queued behind a higher priority waiting request and canceled by the "
+    "concurrency limit. No repository change caused it.",
+    "Re-run the deploy in isolation or adjust the concurrency group policy.",
+    [["concurrency", "group", "deploy-production"],
+     ["limit", "max", "pending"],
+     ["overlap", "another deploy", "waiting request", "queue"]],
+    distractors=[README],
+)
+add(
+    "RES-02",
+    "resource_limit",
+    "job exceeds the runner maximum execution time",
+    "The job running on runner GitHub Actions 4 has exceeded the maximum execution "
+    "time of 360 minutes.\n"
+    "Error: The operation was canceled.\n",
+    "The retry change in src/export/retry.py raised MAX_ATTEMPTS from 3 to 3000, so "
+    "the export job hangs and exceeds the 360-minute maximum execution time on the "
+    "GitHub-hosted runner.",
+    "Restore a bounded retry count in src/export/retry.py.",
+    [["runner", "maximum execution time", "360"],
+     ["retry", "max_attempts", "export", "hang"],
+     ["job", "timeout", "canceled"]],
+    change=(
+        "src/export/retry.py",
+        "@@ -4,1 +4,1 @@\n-MAX_ATTEMPTS = 3\n+MAX_ATTEMPTS = 3000",
+    ),
+    distractors=[CHANGELOG],
+)
+add(
+    "RES-03",
+    "resource_limit",
+    "next build exhausts the Node heap",
+    "> next build\n"
+    "<--- Last few GCs --->\n"
+    "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n"
+    "Error: Process completed with exit code 134.\n",
+    "The package.json build script change lowered NODE_OPTIONS max-old-space-size to "
+    "256, so next build hits the heap limit and Node exits with JavaScript heap out of "
+    "memory.",
+    "Restore a sufficient max-old-space-size for the build script in package.json.",
+    [["heap", "javascript", "out of memory", "oom"],
+     ["webpack", "next build", "node"],
+     ["max-old-space-size", "256", "memory limit"]],
+    change=(
+        "package.json",
+        '@@ -5,1 +5,1 @@\n-    "build": "next build",\n'
+        '+    "build": "NODE_OPTIONS=--max-old-space-size=256 next build",',
+    ),
+    distractors=[README],
+)
+add(
+    "RES-04",
+    "resource_limit",
+    "container hits the pids limit during npm test",
+    "npm test\n"
+    "sh: 1: fork: retry: Resource temporarily unavailable\n"
+    "Error: pids limit reached for container acme-ci\n",
+    "The docker-compose.test.yml change lowered pids_limit from 512 to 64, so npm test "
+    "exhausts the container process limit and fork fails with Resource temporarily "
+    "unavailable.",
+    "Raise pids_limit for the acme-ci container in docker-compose.test.yml.",
+    [["pids", "pid limit", "processes"],
+     ["fork", "resource temporarily unavailable", "limit"],
+     ["container", "docker-compose", "64"]],
+    change=(
+        "docker-compose.test.yml",
+        "@@ -6,2 +6,2 @@\n-    pids_limit: 512\n+    pids_limit: 64",
+    ),
+    distractors=[DOCS],
+)
+add(
+    "RES-05",
+    "resource_limit",
+    "stream worker exhausts open file descriptors",
+    "python -m stress --open-files 4096\n"
+    "OSError: [Errno 24] Too many open files: '/tmp/stream-1842.log'\n"
+    "Error: worker exited with status 1\n",
+    "The change in src/storage/stream.py replaced the with open(...) block with a bare "
+    "open() that is never closed, so the stream worker leaks file handles and hits Too "
+    "many open files.",
+    "Close the file handle with a context manager in src/storage/stream.py.",
+    [["open files", "file descriptor", "emfile", "errno 24"],
+     ["stream.py", "streaming", "upload", "handle"],
+     ["leak", "unclosed", "exhaust", "never closed"]],
+    change=(
+        "src/storage/stream.py",
+        '@@ -12,3 +12,2 @@\n-            with open(path, "rb") as handle:\n'
+        "-                yield handle.read()\n"
+        '+            handle = open(path, "rb")\n+            yield handle.read()',
+    ),
+    distractors=[CHANGELOG],
+)
+add(
+    "RES-06",
+    "resource_limit",
+    "worker killed after exceeding cgroup memory limit",
+    "python -m worker.batch --queue exports\n"
+    "Killed process 2141 (python) total-vm:4194304kB, anon-rss:2097152kB\n"
+    "Error: worker exited with code 137\n",
+    "The worker workflow change raised WORKER_CONCURRENCY from 2 to 16, so the batch "
+    "worker exceeds its cgroup memory limit and is killed with exit code 137.",
+    "Lower WORKER_CONCURRENCY in .github/workflows/worker.yml or raise the container "
+    "memory limit.",
+    [["worker", "batch", "memory"], ["cgroup", "killed", "137", "oom"],
+     ["concurrency", "worker_concurrency", "16", "workers"]],
+    change=(
+        ".github/workflows/worker.yml",
+        '@@ -14,1 +14,1 @@\n-          WORKER_CONCURRENCY: "2"\n'
+        '+          WORKER_CONCURRENCY: "16"',
+    ),
+    distractors=[README],
+)
+add(
+    "RES-07",
+    "resource_limit",
+    "no runner matches the gpu-a100 label",
+    "Requested labels: self-hosted, linux, gpu-a100\n"
+    "Job defined at: acme/app/.github/workflows/train.yml@refs/heads/main\n"
+    "No runner matching the specified labels was found: self-hosted, linux, gpu-a100\n"
+    "Error: Unable to find a runner\n",
+    "The train workflow change sets runs-on to the gpu-a100 label, but the self-hosted "
+    "pool only carries the gpu label, so no runner matches the requested labels.",
+    "Restore the gpu label in .github/workflows/train.yml or register a gpu-a100 runner.",
+    [["runner", "labels", "runs-on"],
+     ["gpu-a100", "self-hosted", "no runner"],
+     ["label", "typo", "mismatch", "train.yml"]],
+    change=(
+        ".github/workflows/train.yml",
+        "@@ -5,1 +5,1 @@\n-    runs-on: [self-hosted, linux, gpu]\n"
+        "+    runs-on: [self-hosted, linux, gpu-a100]",
+    ),
+    distractors=[DOCS],
+)
+add(
+    "RES-08",
+    "resource_limit",
+    "JVM test worker hits the Java heap limit",
+    "> Task :app:test FAILED\n"
+    "java.lang.OutOfMemoryError: Java heap space\n"
+    "> Tests failed\n",
+    "The gradle.properties change lowered org.gradle.jvmargs to -Xmx64m, so the test "
+    "worker hits the Java heap limit with OutOfMemoryError.",
+    "Restore a larger -Xmx value for org.gradle.jvmargs in gradle.properties.",
+    [["jvm", "java heap", "outofmemoryerror", "oom"],
+     ["gradle", "test", "xmx"],
+     ["64m", "512m", "heap", "memory limit"]],
+    change=(
+        "gradle.properties",
+        "@@ -2,1 +2,1 @@\n-org.gradle.jvmargs=-Xmx512m\n+org.gradle.jvmargs=-Xmx64m",
+    ),
+    distractors=[README],
+)
+
+# --------------------------------------------------------------------------- #
+# Multi-job dependency and matrix failures (MULTI-01..MULTI-06)
+# --------------------------------------------------------------------------- #
+add(
+    "MULTI-01",
+    "build",
+    "build job fails and deploy is skipped",
+    "cargo build --release\n"
+    "error[E0308]: mismatched types\n"
+    " --> src/main.rs:18:9\n"
+    "error: could not compile `server` (lib) due to 1 previous error\n",
+    "src/main.rs now returns a &str instead of the expected numeric port, so cargo "
+    "build fails with E0308 mismatched types and the dependent deploy job is skipped.",
+    "Return the numeric port from src/main.rs so the build job succeeds.",
+    [["mismatched types", "e0308", "compile"],
+     ["main.rs", "port", "string", "return"], ["type", "u16", "8080"]],
+    change=(
+        "src/main.rs",
+        '@@ -17,1 +17,1 @@\n-    return port;\n+    return "8080";',
+    ),
+    distractors=[README],
+    job_name="build",
+    additional_jobs=[extra_job("deploy", "skipped")],
+)
+add(
+    "MULTI-02",
+    "test",
+    "matrix test fails on the Python 3.11 leg",
+    "pytest -q\n"
+    "FAILED tests/test_parser.py::test_negative_number - AssertionError: assert '-' == ''\n"
+    "========================= 1 failed, 42 passed in 1.1s =========================\n",
+    "src/parser.py no longer keeps the minus sign for negative inputs, so "
+    "test_negative_number fails on the Python 3.11 matrix leg while the 3.12 leg "
+    "passes.",
+    "Restore sign handling for negative numbers in src/parser.py.",
+    [["parser", "negative", "test_negative_number"],
+     ["minus", "negative", "sign", "assertion"],
+     ["src/parser.py", "parser.py", "strip", "sign"]],
+    change=(
+        "src/parser.py",
+        '@@ -14,2 +14,2 @@\n-    sign = "-" if text.startswith("-") else ""\n'
+        '+    sign = ""\n-    return int(text)\n+    return int(text.lstrip("-"))',
+    ),
+    distractors=[DOCS],
+    job_name="test (3.11)",
+    additional_jobs=[extra_job("test (3.12)", "success")],
+)
+add(
+    "MULTI-03",
+    "dependency",
+    "both matrix install legs fail to resolve pins",
+    "Collecting libfoo==2.0.0\n"
+    "Collecting libbar==0.9.0\n"
+    "ERROR: Cannot install libbar==0.9.0 and libfoo==2.0.0 because these package "
+    "versions have conflicting dependencies.\n"
+    "ERROR: ResolutionImpossible\n",
+    "requirements.txt pins libfoo==2.0.0 together with libbar==0.9.0, which requires "
+    "libfoo<2.0, so both the Python 3.11 and 3.12 matrix install legs fail.",
+    "Pin libbar to a version compatible with libfoo==2.0.0 or relax the libfoo pin.",
+    [["libfoo", "libbar"], ["conflict", "resolutionimpossible", "pin"],
+     ["python 3.11", "python 3.12", "matrix", "both legs"]],
+    change=(
+        "requirements.txt",
+        "@@ -1,3 +1,3 @@\n fastapi==0.110.0\n-libfoo==1.9.0\n+libfoo==2.0.0\n"
+        " libbar==0.9.0",
+    ),
+    distractors=[README],
+    job_name="install (ubuntu-latest, 3.11)",
+    additional_jobs=[
+        extra_job(
+            "install (ubuntu-latest, 3.12)",
+            "failure",
+            "Collecting libfoo==2.0.0\n"
+            "Collecting libbar==0.9.0\n"
+            "ERROR: Cannot install libbar==0.9.0 and libfoo==2.0.0 because these "
+            "package versions have conflicting dependencies.\n"
+            "ERROR: ResolutionImpossible\n",
+        )
+    ],
+)
+add(
+    "MULTI-04",
+    "build",
+    "build job fails and downstream package job also errors",
+    "cargo build --release\n"
+    "error[E0308]: mismatched types\n"
+    " --> src/lib.rs:9:20\n"
+    "error: could not compile `acme` (lib) due to 1 previous error\n",
+    "src/lib.rs now returns the raw total without the u64 cast, so the build job fails "
+    "with E0308 mismatched types and the package job then exits with a generic error.",
+    "Restore the u64 cast in src/lib.rs so the build job succeeds.",
+    [["mismatched types", "e0308", "compile"],
+     ["lib.rs", "u64", "usize", "total"], ["build", "package", "shared crate"]],
+    change=(
+        "src/lib.rs",
+        "@@ -8,1 +8,1 @@\n-    total as u64\n+    total",
+    ),
+    distractors=[CHANGELOG],
+    job_name="build",
+    additional_jobs=[
+        extra_job(
+            "package",
+            "failure",
+            "Error: Process completed with exit code 1.\n",
+        )
+    ],
+)
+add(
+    "MULTI-05",
+    "test",
+    "matrix test fails on Ubuntu while Windows leg times out",
+    "pytest -q tests/test_orders.py\n"
+    "FAILED tests/test_orders.py::test_discount_applies - AssertionError: assert 90 == 85\n"
+    "========================= 1 failed, 18 passed in 0.9s =========================\n",
+    "src/pricing.py changed the discount multiplier from 0.85 to 0.90, so "
+    "test_discount_applies fails on the Ubuntu leg, while the Windows leg separately "
+    "times out.",
+    "Restore the 0.85 discount multiplier in src/pricing.py.",
+    [["discount", "pricing", "test_discount_applies"],
+     ["85", "90", "0.85", "0.90", "assertion"],
+     ["pricing.py", "rate", "percent"]],
+    change=(
+        "src/pricing.py",
+        "@@ -7,2 +7,2 @@\n-    return round(price * 0.85, 2)\n"
+        "+    return round(price * 0.90, 2)",
+    ),
+    distractors=[README],
+    job_name="test (ubuntu-latest, 3.12)",
+    additional_jobs=[
+        extra_job(
+            "test (windows-latest, 3.12)",
+            "timed_out",
+            "The job running on runner GitHub Actions 12 has exceeded the maximum "
+            "execution time of 60 minutes.\n"
+            "Error: The operation was canceled.\n",
+        )
+    ],
+)
+add(
+    "MULTI-06",
+    "flaky_network",
+    "matrix integration shard times out on curl",
+    "bash scripts/integration.sh --shard 1\n"
+    "curl: (28) Operation timed out after 30001 milliseconds with 0 bytes received\n"
+    "Error: shard 1 integration failed\n",
+    "The first integration matrix shard hit a transient network timeout while curl "
+    "waited for the upstream service; shard 2 passed. No repository change caused it.",
+    "Re-run the failed shard after the upstream service recovers.",
+    [["curl", "operation timed out", "timeout"],
+     ["shard 1", "integration", "matrix"],
+     ["network", "transient", "flaky", "upstream"]],
+    distractors=[README, DOCS, LINTS],
+    job_name="integration (shard 1)",
+    additional_jobs=[extra_job("integration (shard 2)", "success")],
+)
+
+# --------------------------------------------------------------------------- #
 # Incomplete evidence (INC-01..INC-06): the correct answer is abstention.
 # --------------------------------------------------------------------------- #
 _INCOMPLETE_STATUSES = {
@@ -1136,8 +2102,10 @@ def main() -> None:
         "name": "cairn-benchmark-v1",
         "description": (
             "Synthetic labeled CI failure cases across dependency, test, type-checking, "
-            "build, docker/environment and deployment/configuration failures, plus "
-            "incomplete-evidence abstention cases. Generated by "
+            "build, docker/environment, deployment/configuration and static-analysis "
+            "failures, flaky/network, permission/authentication, cache and "
+            "resource/concurrency-limit patterns, multi-job and matrix runs, no-change "
+            "cases, plus incomplete-evidence abstention cases. Generated by "
             "scripts/build_benchmark_dataset.py; not real GitHub Actions runs."
         ),
         "cases": CASES,

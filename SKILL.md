@@ -114,7 +114,7 @@ Records are Markdown (`INC-NNN.md`) with frontmatter: approver, approval timesta
 ## Guardrails
 
 - **Structured path:** evidence is immutable and content-hashed; claim status is computed deterministically (causal claims never `verified`; unknown evidence IDs rejected; `established_root_cause` always null). Evidence is wrapped as untrusted data, scrubbed of secrets and bounded; GitHub tokens never enter model context, logs or artifacts.
-- **Report shortfalls honestly:** `--deterministic` reports are `inconclusive`; missing/expired/permission-denied logs produce non-`ok` evidence and missing-information entries. The 66-case benchmark is synthetic; baseline output is not live-model or real-world accuracy.
+- **Report shortfalls honestly:** `--deterministic` reports are `inconclusive`; missing/expired/permission-denied logs produce non-`ok` evidence and missing-information entries. The 112-case benchmark is synthetic; baseline output is not live-model or real-world accuracy.
 - **Legacy guardrails:** tools are read-only. `run_cmd` is disabled unless `CAIRN_ALLOW_RUN_CMD=1` and uses an argv allowlist.
 - Reports require exact quotes from tools that ran in this session; ungrounded reports fail with status `ungrounded`.
 - Reports may state structured `uncertainties` (optional, up to 10 short items); they are rendered before the proposed action and are not proof of completeness.
@@ -126,7 +126,7 @@ Records are Markdown (`INC-NNN.md`) with frontmatter: approver, approval timesta
 - `README.md`: full CLI, configuration and security notes, plus the CI quick start and example report
 - `docs/QUICKSTART.md`: install, offline sample, live investigation, GitHub Actions
 - `docs/GITHUB_ACTIONS.md`: REST collector endpoints, permissions, failure mapping, separate vs in-original workflow, legacy example, runner compatibility
-- `docs/EVALUATION.md`: 66-case synthetic benchmark, deterministic baseline vs opt-in live mode, metrics, limits
+- `docs/EVALUATION.md`: 112-case synthetic benchmark, deterministic baseline vs opt-in live mode, metrics, limits
 - `docs/DEMO.md`: 60–90 second demo script and truthfulness notes
 - `docs/EVIDENCE.md`: structured evidence/claim verification contract, legacy verifier rules and limits
 - `examples/github-actions/investigate-failed-run.yml`: copy-paste REST investigation workflow
