@@ -632,7 +632,7 @@ def _default_steps(
         record.evidence_id
         for record in failed_evidence
         if record.source_type in (
-            "github_log", "local_log", "junit_report", "build_log",
+            "github_log", "github_annotation", "local_log", "junit_report", "build_log",
             "container_build_log", "sarif_report", "github_run",
         )
     ]

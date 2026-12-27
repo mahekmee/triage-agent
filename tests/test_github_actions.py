@@ -8,9 +8,12 @@ from typing import Any
 
 import pytest
 
+from cairn.claims import is_change_evidence, is_failure_evidence, record_reliability
+from cairn.classification import classify_from_catalog
 from cairn.collection import CollectionError, collect_local_failure
 from cairn.evidence import EvidenceCatalog
 from cairn.github_actions import (
+    MAX_LOG_ANNOTATIONS,
     GitHubAPIError,
     GitHubClient,
     GitHubEventError,
@@ -20,6 +23,14 @@ from cairn.github_actions import (
     parse_workflow_run_event,
     validate_api_url,
     validate_repository,
+    validate_workflow_path,
+)
+from cairn.investigate import build_evidence_prompt
+from cairn.reporting import (
+    ExecutionMetadata,
+    InvestigationReport,
+    build_report,
+    format_report_markdown,
 )
 
 SHA = "4fd97a5d6db7508393d68da8b9da757e7249acf5"
@@ -360,7 +371,9 @@ def test_event_file_loading_is_bounded(tmp_path: Path, monkeypatch) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _full_routes(log_text: str = "") -> dict[tuple[str, str], Any]:
+def _full_routes(
+    log_text: str = "", workflow_path: str | None = None
+) -> dict[tuple[str, str], Any]:
     base = "https://api.github.com"
     log = log_text or (
         "2026-10-17T02:15:42Z Run pytest -q\n"
@@ -368,23 +381,24 @@ def _full_routes(log_text: str = "") -> dict[tuple[str, str], Any]:
         "2026-10-17T02:16:05Z ERROR failed to write /data/segments: no space left on device\n"
         "Authorization: Bearer abcdefghijklmnop12345\n"
     )
+    run_data: dict[str, Any] = {
+        "id": 123456,
+        "name": "ci",
+        "workflow_id": 99,
+        "run_attempt": 2,
+        "event": "pull_request",
+        "status": "completed",
+        "conclusion": "failure",
+        "head_branch": "fix/payments",
+        "head_sha": SHA,
+        "created_at": "2026-10-17T02:10:00Z",
+        "updated_at": "2026-10-17T02:20:00Z",
+        "html_url": "https://github.com/acme/app/actions/runs/123456",
+    }
+    if workflow_path is not None:
+        run_data["path"] = workflow_path
     return {
-        ("GET", f"{base}/repos/acme/app/actions/runs/123456"): _json_response(
-            {
-                "id": 123456,
-                "name": "ci",
-                "workflow_id": 99,
-                "run_attempt": 2,
-                "event": "pull_request",
-                "status": "completed",
-                "conclusion": "failure",
-                "head_branch": "fix/payments",
-                "head_sha": SHA,
-                "created_at": "2026-10-17T02:10:00Z",
-                "updated_at": "2026-10-17T02:20:00Z",
-                "html_url": "https://github.com/acme/app/actions/runs/123456",
-            }
-        ),
+        ("GET", f"{base}/repos/acme/app/actions/runs/123456"): _json_response(run_data),
         ("GET", f"{base}/repos/acme/app/actions/runs/123456/jobs?per_page=100&filter=latest"): (
             _json_response(
                 {
@@ -548,6 +562,311 @@ def test_full_collection_normalizes_evidence_and_scrubs_secrets() -> None:
     # Deterministic replay through serialization yields the same catalog.
     replayed = EvidenceCatalog.from_dict(catalog.to_dict())
     assert replayed.to_dict() == catalog.to_dict()
+
+
+def test_workflow_path_validation() -> None:
+    assert validate_workflow_path(" .github/workflows/ci.yml ") == ".github/workflows/ci.yml"
+    assert (
+        validate_workflow_path(".github/workflows/release.v2.yaml")
+        == ".github/workflows/release.v2.yaml"
+    )
+    for bad in (
+        "",
+        "ci.yml",
+        "/.github/workflows/ci.yml",
+        ".github/workflows/../ci.yml",
+        ".github/workflows/./ci.yml",
+        ".github/workflows/sub/ci.yml",
+        ".github/workflows/ci.txt",
+        ".github/workflows/ci.yml/extra",
+        ".github\\workflows\\ci.yml",
+        ".github/workflows/ci.yml\nX: y",
+        ".github/workflows/" + "a" * 300 + ".yml",
+        None,
+        42,
+    ):
+        with pytest.raises(GitHubAPIError, match="workflow path"):
+            validate_workflow_path(bad)
+
+
+def test_workflow_definition_is_collected_bounded_and_scrubbed() -> None:
+    path = ".github/workflows/ci.yml"
+    routes = _full_routes(workflow_path=path)
+    contents_url = f"https://api.github.com/repos/acme/app/contents/{path}?ref={SHA}"
+    raw_workflow = (
+        "name: CI\n"
+        "on: [push, pull_request]\n"
+        "jobs:\n"
+        "  test:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: echo token=" + TOKEN + " key=" + PAT + "\n"
+        "      - run: pytest -q\n"
+    )
+    routes[("GET", contents_url)] = (200, {}, raw_workflow)
+    transport = FakeTransport(routes)
+    client = GitHubClient(TOKEN, transport=transport)
+    result = collect_github_actions("acme/app", 123456, client=client)
+    catalog = result.catalog
+
+    records = [r for r in catalog.records if r.source_type == "github_workflow"]
+    assert len(records) == 1
+    record = records[0]
+    assert record.collection_status == "ok"
+    assert record.source_id == f"acme/app/run/123456/workflow/{path}"
+    assert record.file_path == path
+    assert record.commit_sha == SHA
+    assert record.timestamp == "2026-10-16T12:05:00Z"
+    assert record.content is not None
+    assert "name: CI" in record.content
+    assert "[REDACTED]" in record.content
+    assert TOKEN not in record.content and PAT not in record.content
+    assert record.provenance["workflow_path"] == path
+    assert record.provenance["endpoint"] == f"/repos/acme/app/contents/{path}?ref={SHA}"
+    assert record.provenance["ref"] == SHA
+    assert int(record.provenance["redactions"]) >= 2
+    assert result.refs["workflow_evidence_id"] == record.evidence_id
+    assert not any("workflow definition" in issue for issue in result.collection_issues)
+
+    content_calls = [c for c in transport.calls if "/contents/" in c["url"]]
+    assert len(content_calls) == 1
+    assert content_calls[0]["headers"]["Accept"] == "application/vnd.github.raw+json"
+    assert content_calls[0]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+
+    # The workflow definition is context evidence, not failure or change evidence.
+    assert record_reliability(record) == "high"
+    assert not is_failure_evidence(record)
+    assert not is_change_evidence(record)
+    serialized = json.dumps(catalog.to_dict())
+    assert TOKEN not in serialized and PAT not in serialized
+    replayed = EvidenceCatalog.from_dict(catalog.to_dict())
+    assert replayed.to_dict() == catalog.to_dict()
+
+
+def test_workflow_definition_truncation_and_empty_content_are_explicit() -> None:
+    path = ".github/workflows/ci.yml"
+    contents_url = f"https://api.github.com/repos/acme/app/contents/{path}?ref={SHA}"
+    routes = _full_routes(workflow_path=path)
+    routes[("GET", contents_url)] = (200, {}, "W" * 500)
+    transport = FakeTransport(routes)
+    client = GitHubClient(TOKEN, transport=transport, max_workflow_bytes=32)
+    result = collect_github_actions("acme/app", 123456, client=client)
+    record = next(r for r in result.catalog.records if r.source_type == "github_workflow")
+    assert record.collection_status == "truncated"
+    assert record.content == "W" * 32
+    assert record.provenance["truncated_at_bytes"] == "32"
+    assert any(
+        "workflow definition .github/workflows/ci.yml exceeded 32 bytes" in issue
+        for issue in result.collection_issues
+    )
+
+    empty_routes = _full_routes(workflow_path=path)
+    empty_routes[("GET", contents_url)] = (200, {}, "  \n")
+    empty_result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(empty_routes))
+    )
+    empty = next(
+        r for r in empty_result.catalog.records if r.source_type == "github_workflow"
+    )
+    assert empty.collection_status == "missing"
+    assert empty.content is None
+    assert empty_result.refs["workflow_evidence_id"] == empty.evidence_id
+    assert any("was empty" in issue for issue in empty_result.collection_issues)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "body", "expected"),
+    [
+        (404, {}, {"message": "Not Found"}, "missing"),
+        (403, {}, {"message": "Resource not accessible"}, "permission_denied"),
+        (410, {}, {"message": "Gone"}, "expired"),
+        (500, {}, {"message": "boom"}, "error"),
+    ],
+)
+def test_workflow_definition_fetch_failures_are_explicit_evidence(
+    status: int, headers: dict, body: dict, expected: str
+) -> None:
+    path = ".github/workflows/ci.yml"
+    routes = _full_routes(workflow_path=path)
+    routes[("GET", f"https://api.github.com/repos/acme/app/contents/{path}?ref={SHA}")] = (
+        status,
+        headers,
+        body,
+    )
+    client = GitHubClient(TOKEN, transport=FakeTransport(routes))
+    result = collect_github_actions("acme/app", 123456, client=client)
+    record = next(r for r in result.catalog.records if r.source_type == "github_workflow")
+    assert record.collection_status == expected
+    assert record.content is None
+    assert record.provenance["error_kind"]
+    assert result.refs["workflow_evidence_id"] == record.evidence_id
+    assert any(
+        "workflow definition .github/workflows/ci.yml could not be retrieved" in issue
+        for issue in result.collection_issues
+    )
+    assert TOKEN not in json.dumps(result.catalog.to_dict())
+
+
+def test_workflow_definition_rejects_unsafe_path_without_requesting_contents() -> None:
+    unsafe_path = f".github/workflows/{TOKEN}/../ci.yml"
+    routes = _full_routes(workflow_path=unsafe_path)
+    transport = FakeTransport(routes)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    record = next(r for r in result.catalog.records if r.source_type == "github_workflow")
+    assert record.collection_status == "error"
+    assert record.content is None
+    assert record.source_id == "acme/app/run/123456/workflow"
+    assert record.provenance["error_kind"] == "configuration"
+    assert result.refs["workflow_evidence_id"] == record.evidence_id
+    assert any("not a usable relative" in issue for issue in result.collection_issues)
+    assert not any("/contents/" in c["url"] for c in transport.calls)
+    assert TOKEN not in json.dumps(result.catalog.to_dict())
+
+
+def test_workflow_definition_skipped_when_run_has_no_path() -> None:
+    transport = FakeTransport(_full_routes())
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    assert not any(r.source_type == "github_workflow" for r in result.catalog.records)
+    assert result.refs["workflow_evidence_id"] is None
+    assert not any("/contents/" in c["url"] for c in transport.calls)
+
+
+def test_log_annotations_are_extracted_scrubbed_and_linked() -> None:
+    log_text = (
+        "2026-10-17T02:16:05Z ##[error]Process completed with exit code 1.\n"
+        "2026-10-17T02:16:05Z ##[error]Process completed with exit code 1.\n"
+        "::error file=src/app.py,line=12,col=5,title=Type%3Abad::"
+        + TOKEN
+        + "%0Asecond line\n"
+        "2026-10-17T02:16:06Z ::warning file=src/util.py,line=4::Slow path %25 done\n"
+        "2026-10-17T02:16:06Z ##[warning]Plain warning\n"
+        "prefix noise ::error not-an-annotation\n"
+        "::error::\n"
+    )
+    routes = _full_routes(log_text=log_text)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(routes))
+    )
+    annotations = [
+        r for r in result.catalog.records if r.source_type == "github_annotation"
+    ]
+    assert len(annotations) == 4
+    contents = [r.content for r in annotations]
+    assert "[error] Process completed with exit code 1." in contents
+    assert (
+        "[error] src/app.py:12:5 (Type:bad): [REDACTED] second line" in contents
+    )
+    assert "[warning] src/util.py:4: Slow path % done" in contents
+    assert "[warning] Plain warning" in contents
+
+    assert result.refs["annotation_evidence_ids"] == [r.evidence_id for r in annotations]
+    log_id = result.refs["log_evidence_ids"][0]
+    for annotation in annotations:
+        assert annotation.collection_status == "ok"
+        assert annotation.provenance["log_evidence_id"] == log_id
+        assert annotation.provenance["job"] == "test (3.12)"
+        assert annotation.provenance["job_id"] == "111"
+        assert annotation.commit_sha == SHA
+        assert annotation.timestamp == "2026-10-17T02:19:00Z"
+        assert record_reliability(annotation) == "high"
+        assert is_failure_evidence(annotation)
+        assert not is_change_evidence(annotation)
+
+    app_annotation = next(
+        r for r in annotations if r.provenance.get("file") == "src/app.py"
+    )
+    assert app_annotation.file_path == "src/app.py"
+    assert app_annotation.provenance["line"] == "12"
+    assert app_annotation.provenance["col"] == "5"
+    assert app_annotation.provenance["title"] == "Type:bad"
+    assert app_annotation.provenance["level"] == "error"
+    assert int(app_annotation.provenance["redactions"]) >= 1
+    serialized = json.dumps(result.catalog.to_dict())
+    assert TOKEN not in serialized
+    assert EvidenceCatalog.from_dict(result.catalog.to_dict()).to_dict() == (
+        result.catalog.to_dict()
+    )
+
+
+def test_log_annotations_are_capped_with_issue() -> None:
+    log_text = "\n".join(
+        f"2026-10-17T02:16:05Z ::error file=src/f{i}.py,line={i}::problem {i}"
+        for i in range(1, MAX_LOG_ANNOTATIONS + 6)
+    )
+    routes = _full_routes(log_text=log_text + "\n")
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(routes))
+    )
+    annotations = [
+        r for r in result.catalog.records if r.source_type == "github_annotation"
+    ]
+    assert len(annotations) == MAX_LOG_ANNOTATIONS
+    assert any(
+        f"more than {MAX_LOG_ANNOTATIONS} annotations; retained the first "
+        f"{MAX_LOG_ANNOTATIONS}" in issue
+        for issue in result.collection_issues
+    )
+
+
+def test_annotations_and_workflow_definition_reach_report_and_prompt() -> None:
+    path = ".github/workflows/ci.yml"
+    log_text = (
+        "2026-10-17T02:15:42Z Run pytest -q\n"
+        "2026-10-17T02:16:05Z ::error file=src/ingest.py,line=12::"
+        "OSError: No space left on device\n"
+        "2026-10-17T02:16:05Z ##[error]Process completed with exit code 1.\n"
+    )
+    routes = _full_routes(log_text=log_text, workflow_path=path)
+    routes[("GET", f"https://api.github.com/repos/acme/app/contents/{path}?ref={SHA}")] = (
+        200,
+        {},
+        "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
+    )
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(routes))
+    )
+    classification = classify_from_catalog(result.catalog)
+    report = build_report(
+        collection=result,
+        classification=classification,
+        execution=ExecutionMetadata(cairn_version="test", transcript_mode="none"),
+    )
+
+    log_types = [log.source_type for log in report.relevant_logs]
+    assert "github_log" in log_types
+    assert log_types.count("github_annotation") == 2
+    assert "github_workflow" not in log_types
+    supporting = {item.source_type: item for item in report.supporting_evidence}
+    assert supporting["github_workflow"].collection_status == "ok"
+    annotated = [
+        item
+        for item in report.supporting_evidence
+        if item.source_type == "github_annotation" and item.provenance.get("file")
+    ]
+    assert len(annotated) == 1
+    assert annotated[0].provenance["line"] == "12"
+    assert annotated[0].provenance["file"] == "src/ingest.py"
+    assert report.failure_classification.evidence_ids
+    annotation_ids = {
+        record.evidence_id
+        for record in result.catalog.records
+        if record.source_type == "github_annotation"
+    }
+    assert annotation_ids <= set(classification.evidence_ids)
+    markdown = format_report_markdown(report)
+    assert "github_annotation" in markdown
+    assert "[error] src/ingest.py:12: OSError: No space left on device" in markdown
+    prompt = build_evidence_prompt(
+        result.catalog, collection_issues=result.collection_issues
+    )
+    assert "github_annotation" in prompt
+    assert "name: CI" in prompt
+    assert TOKEN not in prompt
+    assert InvestigationReport.model_validate_json(report.model_dump_json()) == report
 
 
 def test_expired_logs_are_recorded_as_evidence_and_do_not_crash_collection() -> None:

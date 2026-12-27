@@ -35,6 +35,7 @@ USABLE_STATUSES = frozenset({"ok", "truncated"})
 FAILURE_SOURCES = frozenset(
     {
         "github_log",
+        "github_annotation",
         "local_log",
         "junit_report",
         "build_log",
@@ -55,6 +56,8 @@ SOURCE_RELIABILITY: dict[str, SourceReliability] = {
     "github_diff": "high",
     "github_history": "high",
     "github_pr": "medium",
+    "github_workflow": "high",
+    "github_annotation": "high",
     "local_log": "high",
     "junit_report": "high",
     "build_log": "high",

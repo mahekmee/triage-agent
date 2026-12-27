@@ -170,6 +170,8 @@ cairn github investigate --repository owner/repo --run-id RUN_ID --repo . --dete
 cairn github investigate --repository owner/repo --run-id RUN_ID --repo . --save-report report.json
 ```
 
+The REST collector also extracts structured `::error`/`##[error]` log annotations (bounded, scrubbed, file/line details) from failed job logs and fetches the workflow definition YAML at the head commit through the same `contents: read` permission; invalid workflow paths and oversized or failed fetches become explicit non-`ok` evidence or collection issues.
+
 **Legacy CLI staging (0.2.0).** [`examples/github-actions/failed-workflow-triage.yml`](../examples/github-actions/failed-workflow-triage.yml) stages the failed job log with `gh run view <run-id> --log-failed` into `${{ runner.temp }}/cairn-telemetry`; `cairn triage --source-dir` then investigates the checked-out repository and `cairn verify` checks the saved report/transcript. Read its comments about checkout depth, dirty-workflow safety and fork pull requests.
 
 Neither example is a GitHub App. Cairn performs GitHub API calls only in the REST path, using a token you provide; the legacy example relies on `gh` for log staging.

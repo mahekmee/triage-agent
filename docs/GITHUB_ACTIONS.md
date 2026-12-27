@@ -33,20 +33,21 @@ If you need the investigation to be visible as a check, keep it as its own workf
 
 | Token permission | Why |
 |---|---|
-| `actions: read` | Read the workflow run, its jobs and failed job logs (`GET /repos/{owner}/{repo}/actions/runs/{run_id}`, `/jobs`, `/jobs/{job_id}/logs`). |
-| `contents: read` | Read the head commit, its changed files/diff, recent history and associated pull requests (`/commits/{sha}`, `/commits/{sha}/pulls`, `/commits?sha=...`). |
+| `actions: read` | Read the workflow run, its jobs, failed job logs and the workflow path recorded on the run (`GET /repos/{owner}/{repo}/actions/runs/{run_id}`, `/jobs`, `/jobs/{job_id}/logs`). |
+| `contents: read` | Read the workflow definition YAML at the head commit, the head commit, its changed files/diff, recent history and associated pull requests (`/contents/{path}?ref={sha}`, `/commits/{sha}`, `/commits/{sha}/pulls`, `/commits?sha=...`). |
 | `pull-requests: read` | Not required by the example; associated PR numbers come from the commit-pulls endpoint under `contents: read`. |
 
 The collector uses these documented REST endpoints:
 
 - `GET /repos/{repo}/actions/runs/{run_id}` — workflow run metadata;
 - `GET /repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest` — latest jobs; at most 100 jobs, up to 5 failed jobs have logs fetched;
-- `GET /repos/{repo}/actions/jobs/{job_id}/logs` — failed job logs; up to 2 MiB each, truncated with a marker if larger;
+- `GET /repos/{repo}/actions/jobs/{job_id}/logs` — failed job logs; up to 2 MiB each, truncated with a marker if larger. Structured error/warning annotations are extracted from these logs: workflow commands (`::error`/`::warning` with optional `file`, `line`, `col`, `title` properties) and runner-rendered `##[error]`/`##[warning]` lines, optionally timestamp-prefixed, with workflow-command escapes decoded once and fields capped at 20 annotations per job, 500 message chars, 300 file chars and 120 title chars. Each unique annotation becomes `github_annotation` failure evidence linking back to its log evidence;
+- `GET /repos/{repo}/contents/{workflow_path}?ref={head_sha}` — workflow definition YAML at the failed commit, fetched with `Accept: application/vnd.github.raw+json` only when the run metadata reports a path. The path must be a single relative `.github/workflows/<name>.yml|yaml` file (no traversal, backslashes or control characters); up to 256 KiB, truncated with `truncated_at_bytes` provenance if larger. Stored scrubbed as `github_workflow` context evidence;
 - `GET /repos/{repo}/commits/{head_sha}` — head commit and up to 25 text-file diffs (patches clipped to 4000 chars, commit message to 2000 chars);
 - `GET /repos/{repo}/commits/{head_sha}/pulls` and `GET /repos/{repo}/pulls/{number}/files` — up to 5 associated PRs, up to 50 files each;
 - `GET /repos/{repo}/commits?sha={head_sha}` — up to 10 recent commits.
 
-Requests are capped at 30 per investigation, JSON responses at 2 MiB, each request has a timeout, and redirects are capped at 3. `GITHUB_API_URL` can point at a GitHub Enterprise Server API origin; it must be HTTPS (or loopback HTTP in tests) with no credentials, query string or fragment. `GITHUB_TOKEN` is preferred over `GH_TOKEN`; an unauthenticated run prints a warning and is subject to GitHub's low anonymous limits.
+Requests are capped at 30 per investigation, JSON responses at 2 MiB, each request has a timeout, and redirects are capped at 3. Workflow-definition fetches are capped at 256 KiB (the raw YAML, not the JSON contents envelope). `GITHUB_API_URL` can point at a GitHub Enterprise Server API origin; it must be HTTPS (or loopback HTTP in tests) with no credentials, query string or fragment. `GITHUB_TOKEN` is preferred over `GH_TOKEN`; an unauthenticated run prints a warning and is subject to GitHub's low anonymous limits.
 
 ### Failure handling
 
@@ -58,7 +59,10 @@ Collection never hides a gap. Failures become evidence records with a non-`ok` c
 | `404` / missing log or object | `missing` |
 | `401` / `403` / insufficient permission | `permission_denied` |
 | `403`/`429` rate limit or secondary limit | `rate_limited` |
-| Response over the size limit (logs are truncated instead) | `truncated` (logs) / `error` |
+| Response over the size limit (logs are truncated instead) | `truncated` (logs, workflow definition) / `error` |
+| Empty workflow definition | `missing` |
+| Workflow path missing from the run metadata | Workflow definition is skipped (no evidence record, no request) |
+| Workflow path fails validation (not a relative `.github/workflows` `.yml` or `.yaml` file) | `error` with `error_kind=configuration` (no contents request is made) |
 | Network, timeout, 5xx, request budget, bad redirect, malformed JSON | `error` |
 
 The investigation still runs on whatever evidence was collected and will be `inconclusive` if usable failure evidence or supported claims are missing. A run metadata fetch failure still returns a collection result with missing `github_run` evidence, so the report explains what could not be retrieved.
@@ -66,8 +70,9 @@ The investigation still runs on whatever evidence was collected and will be `inc
 ### Token and log handling
 
 - The token is read from `GITHUB_TOKEN` or `GH_TOKEN`, sent only as `Authorization: Bearer` to the API origin, and dropped on cross-host redirects. It is never placed in the model prompt, report, stdout/stderr logs or artifacts.
-- All collected text (logs, run names, commit messages, diffs, PR titles/files) is scrubbed before storage: the active token plus known token/key/private-key/header/assignment/URL-credential patterns become `[REDACTED]` placeholders.
-- Logs and diffs are untrusted input. They are bounded, stored as evidence, and included in model prompts only inside `<untrusted_evidence>` blocks with an instruction not to follow instructions inside them.
+- All collected text (logs, log annotations, workflow definitions, run names, commit messages, diffs, PR titles/files) is scrubbed before storage: the active token plus known token/key/private-key/header/assignment/URL-credential patterns become `[REDACTED]` placeholders. Annotation fields are unescaped first and then scrubbed, so percent-encoded tokens cannot bypass scrubbing.
+- More than 20 unique annotations in one failed job keeps the first 20 and adds a collection issue; an oversized workflow definition is stored `truncated` with an issue.
+- Logs, annotations, workflow YAML and diffs are untrusted input. They are bounded, stored as evidence, and included in model prompts only inside `<untrusted_evidence>` blocks with an instruction not to follow instructions inside them.
 - The uploaded artifact contains the scrubbed report and log; review it before widening retention.
 
 ### Manual CLI
@@ -97,4 +102,4 @@ The examples use standard GitHub-hosted runner features (`runs-on`, `actions/che
 
 ## What is not tested here
 
-The test suite exercises the client, redirects, auth headers, retry/redirect limits, event parsing, scrubbing and collection against a mocked/synthetic HTTP transport. No workflow in this repository was run against the live GitHub API as part of the test suite, and the example workflow is documentation that is not executed by CI. Validate the permissions and workflow on a test repository before relying on it.
+The test suite exercises the client, redirects, auth headers, retry/redirect limits, event parsing, scrubbing, annotation parsing and workflow-definition collection against a mocked/synthetic HTTP transport. No workflow in this repository was run against the live GitHub API as part of the test suite, and the example workflow is documentation that is not executed by CI. Annotation extraction is heuristic (log workflow commands and runner lines, not the Checks annotations API), and workflow definitions are collected as raw scrubbed YAML with no runner evaluation. Validate the permissions and workflow on a test repository before relying on it.

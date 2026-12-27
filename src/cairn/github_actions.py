@@ -44,6 +44,12 @@ MAX_COMMIT_MESSAGE_CHARS = 2000
 MAX_RECENT_COMMITS = 10
 MAX_PULLS = 5
 MAX_PR_FILES = 50
+MAX_WORKFLOW_BYTES = 256 * 1024
+MAX_WORKFLOW_PATH_CHARS = 300
+MAX_LOG_ANNOTATIONS = 20
+MAX_ANNOTATION_MESSAGE_CHARS = 500
+MAX_ANNOTATION_TITLE_CHARS = 120
+MAX_ANNOTATION_FILE_CHARS = 300
 
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 FAILED_JOB_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
@@ -51,6 +57,12 @@ FAILED_JOB_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _API_PATH_RE = re.compile(r"^(/[A-Za-z0-9._-]+)*$")
+_WORKFLOW_PATH_RE = re.compile(r"^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$")
+_LEADING_TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.+\-Z]+\s+")
+_COMMAND_ANNOTATION_RE = re.compile(r"^::(error|warning)(?: ([^:]*))?::(.*)$")
+_HASH_ANNOTATION_RE = re.compile(r"^##\[(error|warning)\]\s*(.*)$")
+_COMMAND_ESCAPE_RE = re.compile(r"%([0-9A-Fa-f]{2})")
+_COMMAND_ESCAPES = {"25": "%", "0D": "\r", "0A": "\n", "3A": ":", "2C": ","}
 
 # (method, url, headers, timeout_s, max_bytes) -> (status, headers, body)
 Transport = Callable[
@@ -124,6 +136,28 @@ def validate_commit_sha(value: str, label: str = "commit SHA") -> str:
     if not isinstance(value, str) or not _SHA_RE.match(value.strip()):
         raise GitHubAPIError("configuration", None, f"{label} must be 7-40 hex characters")
     return value.strip()
+
+
+def validate_workflow_path(value: object) -> str:
+    """Validate a repository-relative ``.github/workflows/*.yml|yaml`` path."""
+    if not isinstance(value, str):
+        raise GitHubAPIError(
+            "configuration", None, "workflow path must be a .github/workflows YAML file"
+        )
+    path = value.strip()
+    if (
+        not path
+        or len(path) > MAX_WORKFLOW_PATH_CHARS
+        or any(ch in path for ch in "\r\n\t\x00\\")
+        or not _WORKFLOW_PATH_RE.match(path)
+        or any(part in (".", "..") for part in path.split("/"))
+    ):
+        raise GitHubAPIError(
+            "configuration",
+            None,
+            "workflow path must be a relative .github/workflows/*.yml or *.yaml file",
+        )
+    return path
 
 
 def validate_api_url(base: object) -> str:
@@ -243,6 +277,7 @@ class GitHubClient:
         timeout_s: float = REQUEST_TIMEOUT_S,
         max_json_bytes: int = MAX_JSON_BYTES,
         max_log_bytes: int = MAX_LOG_BYTES,
+        max_workflow_bytes: int = MAX_WORKFLOW_BYTES,
         max_requests: int = MAX_REQUESTS,
     ) -> None:
         self._token = token.strip() if isinstance(token, str) else ""
@@ -254,6 +289,7 @@ class GitHubClient:
         self.timeout_s = float(timeout_s)
         self.max_json_bytes = int(max_json_bytes)
         self.max_log_bytes = int(max_log_bytes)
+        self.max_workflow_bytes = int(max_workflow_bytes)
         self.max_requests = int(max_requests)
         self.request_count = 0
 
@@ -405,6 +441,22 @@ class GitHubClient:
             f"/repos/{repo}/actions/jobs/{jid}/logs",
             accept="application/vnd.github+json",
             max_bytes=self.max_log_bytes,
+            allow_truncate=True,
+        )
+        return body.decode("utf-8", errors="replace"), truncated
+
+    def get_workflow_definition(
+        self, repository: str, workflow_path: str, ref: str
+    ) -> tuple[str, bool]:
+        """Read a workflow YAML file at ``ref`` with the raw contents media type."""
+        repo = validate_repository(repository)
+        path = validate_workflow_path(workflow_path)
+        commit = validate_commit_sha(ref, "workflow ref")
+        _, _, body, truncated = self._request(
+            "GET",
+            f"/repos/{repo}/contents/{path}?ref={commit}",
+            accept="application/vnd.github.raw+json",
+            max_bytes=self.max_workflow_bytes,
             allow_truncate=True,
         )
         return body.decode("utf-8", errors="replace"), truncated
@@ -731,6 +783,114 @@ def _select_commit(scrub: Callable[[str], str], data: Mapping[str, Any]) -> dict
     }
 
 
+def _unescape_command(text: str) -> str:
+    """Decode the workflow-command escape sequences (single pass, no double decode)."""
+    return _COMMAND_ESCAPE_RE.sub(
+        lambda match: _COMMAND_ESCAPES.get(match.group(1).upper(), match.group(0)), text
+    )
+
+
+def _annotation_text(text: str, limit: int) -> str:
+    cleaned = " ".join(str(text).replace("\x00", "").split())
+    return cleaned[:limit]
+
+
+def _annotation_position(value: object) -> int | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text.isdigit():
+        return None
+    number = int(text)
+    return number if 1 <= number <= 10_000_000 else None
+
+
+def _extract_log_annotations(text: str) -> tuple[list[dict[str, Any]], bool]:
+    """Extract bounded, deduplicated error/warning annotations from a job log.
+
+    Supports both workflow commands (``::error file=a.py,line=3::message``) and
+    runner-rendered lines (``##[error]message``), optionally prefixed with an
+    ISO timestamp. The returned fields are unescaped but not yet scrubbed.
+    """
+    annotations: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    capped = False
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip("\r")
+        if "::" not in line and "##[" not in line:
+            continue
+        line = _LEADING_TIMESTAMP_RE.sub("", line, count=1)
+        properties: dict[str, str] = {}
+        match = _COMMAND_ANNOTATION_RE.match(line)
+        if match:
+            level = match.group(1).lower()
+            raw_props = match.group(2) or ""
+            raw_message = match.group(3)
+            for part in raw_props.split(","):
+                if "=" not in part:
+                    continue
+                key, value = part.split("=", 1)
+                name = key.strip().lower()
+                if name in ("file", "line", "col", "title"):
+                    properties[name] = _unescape_command(value.strip())
+        else:
+            match = _HASH_ANNOTATION_RE.match(line)
+            if not match:
+                continue
+            level = match.group(1).lower()
+            raw_message = match.group(2)
+        message = _annotation_text(
+            _unescape_command(raw_message), MAX_ANNOTATION_MESSAGE_CHARS
+        )
+        if not message:
+            continue
+        file_value = _annotation_text(
+            _unescape_command(properties.get("file", "")), MAX_ANNOTATION_FILE_CHARS
+        )
+        title = _annotation_text(
+            _unescape_command(properties.get("title", "")), MAX_ANNOTATION_TITLE_CHARS
+        )
+        line_no = _annotation_position(properties.get("line"))
+        col_no = _annotation_position(properties.get("col"))
+        key = (level, file_value, line_no, col_no, title, message)
+        if key in seen:
+            continue
+        if len(annotations) >= MAX_LOG_ANNOTATIONS:
+            capped = True
+            break
+        seen.add(key)
+        annotations.append(
+            {
+                "level": level,
+                "file": file_value or None,
+                "line": line_no,
+                "col": col_no,
+                "title": title or None,
+                "message": message,
+            }
+        )
+    return annotations, capped
+
+
+def _render_annotation(annotation: Mapping[str, Any]) -> str:
+    parts = [f"[{annotation['level']}]"]
+    file_value = annotation.get("file")
+    line_no = annotation.get("line")
+    col_no = annotation.get("col")
+    if file_value:
+        location = str(file_value)
+        if line_no is not None:
+            location += f":{line_no}"
+            if col_no is not None:
+                location += f":{col_no}"
+        parts.append(location)
+    if annotation.get("title"):
+        parts.append(f"({annotation['title']})")
+    if len(parts) > 1:
+        return f"{' '.join(parts)}: {annotation['message']}"
+    return f"{parts[0]} {annotation['message']}"
+
+
 def collect_github_actions(
     repository: str,
     run_id: int | str,
@@ -739,7 +899,7 @@ def collect_github_actions(
     catalog: EvidenceCatalog | None = None,
     blob_store: BlobStore | None = None,
 ) -> CollectionResult:
-    """Collect a workflow run, failed job logs, commit diff, PRs and history."""
+    """Collect a workflow run, failed job logs/annotations, workflow, diff, PRs and history."""
     repo = validate_repository(repository)
     rid = parse_positive_int(run_id, "run id")
     if catalog is None:
@@ -749,6 +909,8 @@ def collect_github_actions(
         "run_evidence_id": None,
         "job_evidence_ids": [],
         "log_evidence_ids": [],
+        "annotation_evidence_ids": [],
+        "workflow_evidence_id": None,
         "commit_evidence_id": None,
         "diff_evidence_ids": [],
         "pull_request_evidence_ids": [],
@@ -944,6 +1106,58 @@ def collect_github_actions(
             issues.append(
                 f"logs for job {job_id} exceeded {client.max_log_bytes} bytes and were truncated"
             )
+        # Structured error/warning annotations embedded in the job log. Fields
+        # are unescaped first and scrubbed again before storage (percent-encoded
+        # secrets would otherwise bypass scrubbing on the raw log line).
+        annotations, annotations_capped = _extract_log_annotations(raw_log)
+        for ordinal, annotation in enumerate(annotations, start=1):
+            rendered_annotation, annotation_redactions = client.scrub_with_count(
+                _render_annotation(annotation)
+            )
+            if not rendered_annotation.strip():
+                continue
+            safe_file = (
+                scrub(annotation["file"])[:MAX_ANNOTATION_FILE_CHARS]
+                if annotation["file"]
+                else None
+            )
+            safe_title = (
+                scrub(annotation["title"])[:MAX_ANNOTATION_TITLE_CHARS]
+                if annotation["title"]
+                else None
+            )
+            annotation_provenance: dict[str, Any] = {
+                "collector": "github_api",
+                "job": str(failed.get("name") or ""),
+                "job_id": str(job_id),
+                "level": annotation["level"],
+                "log_evidence_id": log_record.evidence_id,
+                "redactions": str(annotation_redactions),
+            }
+            if safe_file:
+                annotation_provenance["file"] = safe_file
+            if annotation["line"] is not None:
+                annotation_provenance["line"] = str(annotation["line"])
+            if annotation["col"] is not None:
+                annotation_provenance["col"] = str(annotation["col"])
+            if safe_title:
+                annotation_provenance["title"] = safe_title
+            annotation_record = catalog.add(
+                source_type="github_annotation",
+                source_id=f"{repo}/run/{rid}/job/{job_id}/annotation/{ordinal}",
+                content=rendered_annotation,
+                timestamp=failed.get("completed_at"),
+                repository=repo,
+                commit_sha=head_sha,
+                file_path=safe_file,
+                provenance=annotation_provenance,
+            )
+            refs["annotation_evidence_ids"].append(annotation_record.evidence_id)
+        if annotations_capped:
+            issues.append(
+                f"job {job_id} log had more than {MAX_LOG_ANNOTATIONS} annotations; "
+                f"retained the first {MAX_LOG_ANNOTATIONS}"
+            )
     if len(failed_jobs) > MAX_FAILED_JOBS:
         issues.append(
             f"{len(failed_jobs)} failed jobs found; collected logs for the first "
@@ -1123,6 +1337,123 @@ def collect_github_actions(
                 },
             )
             refs["history_evidence_id"] = history_record.evidence_id
+
+        # 7. Workflow definition YAML at the failed commit (contents: read).
+        raw_workflow_path = run.get("path")
+        if isinstance(raw_workflow_path, str) and raw_workflow_path.strip():
+            workflow_source_base = f"{repo}/run/{rid}/workflow"
+            try:
+                workflow_path = validate_workflow_path(raw_workflow_path)
+            except GitHubAPIError as exc:
+                unsafe = scrub(raw_workflow_path.strip())[:MAX_WORKFLOW_PATH_CHARS]
+                missing_record = safe_add_missing(
+                    catalog,
+                    source_type="github_workflow",
+                    source_id=workflow_source_base,
+                    collection_status="error",
+                    reason=f"{exc.kind}: {exc.detail}",
+                    repository=repo,
+                    commit_sha=head_sha,
+                    timestamp=commit_time,
+                    provenance={
+                        "collector": "github_api",
+                        "workflow_path": unsafe,
+                        "error_kind": exc.kind,
+                    },
+                )
+                if missing_record:
+                    refs["workflow_evidence_id"] = missing_record.evidence_id
+                issues.append(
+                    f"workflow definition path {unsafe!r} is not a usable relative "
+                    ".github/workflows YAML path; definition not collected"
+                )
+            else:
+                workflow_source = f"{workflow_source_base}/{workflow_path}"
+                workflow_endpoint = (
+                    f"/repos/{repo}/contents/{workflow_path}?ref={head_sha}"
+                )
+                try:
+                    raw_workflow, workflow_truncated = client.get_workflow_definition(
+                        repo, workflow_path, head_sha
+                    )
+                except GitHubAPIError as exc:
+                    status = _api_status(exc)
+                    missing_record = safe_add_missing(
+                        catalog,
+                        source_type="github_workflow",
+                        source_id=workflow_source,
+                        collection_status=status,
+                        reason=f"{exc.kind}: {exc.detail}",
+                        repository=repo,
+                        commit_sha=head_sha,
+                        timestamp=commit_time,
+                        provenance={
+                            "collector": "github_api",
+                            "endpoint": workflow_endpoint,
+                            "workflow_path": workflow_path,
+                            "error_kind": exc.kind,
+                        },
+                    )
+                    if missing_record:
+                        refs["workflow_evidence_id"] = missing_record.evidence_id
+                    issues.append(
+                        f"workflow definition {workflow_path} could not be retrieved: "
+                        f"{exc.kind} ({exc.detail})"
+                    )
+                else:
+                    scrubbed_workflow, workflow_redactions = client.scrub_with_count(
+                        raw_workflow
+                    )
+                    if not scrubbed_workflow.strip():
+                        missing_record = safe_add_missing(
+                            catalog,
+                            source_type="github_workflow",
+                            source_id=workflow_source,
+                            collection_status="missing",
+                            reason="workflow definition was empty",
+                            repository=repo,
+                            commit_sha=head_sha,
+                            timestamp=commit_time,
+                            provenance={
+                                "collector": "github_api",
+                                "endpoint": workflow_endpoint,
+                                "workflow_path": workflow_path,
+                            },
+                        )
+                        if missing_record:
+                            refs["workflow_evidence_id"] = missing_record.evidence_id
+                        issues.append(
+                            f"workflow definition {workflow_path} was empty"
+                        )
+                    else:
+                        workflow_provenance: dict[str, Any] = {
+                            "collector": "github_api",
+                            "endpoint": workflow_endpoint,
+                            "workflow_path": workflow_path,
+                            "ref": head_sha,
+                            "redactions": str(workflow_redactions),
+                        }
+                        if workflow_truncated:
+                            workflow_provenance["truncated_at_bytes"] = str(
+                                client.max_workflow_bytes
+                            )
+                        workflow_record = catalog.add(
+                            source_type="github_workflow",
+                            source_id=workflow_source,
+                            content=scrubbed_workflow,
+                            collection_status="truncated" if workflow_truncated else "ok",
+                            timestamp=commit_time,
+                            repository=repo,
+                            commit_sha=head_sha,
+                            file_path=workflow_path,
+                            provenance=workflow_provenance,
+                        )
+                        refs["workflow_evidence_id"] = workflow_record.evidence_id
+                        if workflow_truncated:
+                            issues.append(
+                                f"workflow definition {workflow_path} exceeded "
+                                f"{client.max_workflow_bytes} bytes and was truncated"
+                            )
     else:
         issues.append("workflow run has no usable head_sha; commit context was not collected")
 
@@ -1170,4 +1501,5 @@ __all__ = [
     "validate_api_url",
     "validate_commit_sha",
     "validate_repository",
+    "validate_workflow_path",
 ]
