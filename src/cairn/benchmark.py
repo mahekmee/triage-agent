@@ -519,6 +519,12 @@ def _case_routes(
         {},
         {"total_count": len(jobs_payload), "jobs": jobs_payload},
     )
+    routes[
+        (
+            "GET",
+            f"{base}/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100",
+        )
+    ] = (200, {}, {"total_count": 0, "artifacts": []})
     for target_job_id, job_log, status in log_targets:
         logs_url = f"{base}/repos/{repo}/actions/jobs/{target_job_id}/logs"
         if job_log is not None:

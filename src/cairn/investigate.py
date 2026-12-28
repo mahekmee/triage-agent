@@ -265,7 +265,9 @@ def build_evidence_prompt(
             header_bits.append(f"path={_neutralize_tags(record.file_path)}")
         if record.commit_sha:
             header_bits.append(f"sha={record.commit_sha}")
-        for key in ("job", "reason", "endpoint", "redactions", "tool"):
+        for key in (
+            "job", "step", "step_number", "reason", "endpoint", "redactions", "tool",
+        ):
             if key in record.provenance:
                 header_bits.append(
                     f"{key}={_neutralize_tags(record.provenance[key][:160])}"

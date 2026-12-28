@@ -50,9 +50,14 @@ MAX_LOG_ANNOTATIONS = 20
 MAX_ANNOTATION_MESSAGE_CHARS = 500
 MAX_ANNOTATION_TITLE_CHARS = 120
 MAX_ANNOTATION_FILE_CHARS = 300
+MAX_STEP_LOG_BYTES = 256 * 1024
+MAX_FAILED_STEP_LOGS = 5
+MAX_FAILED_STEPS_PER_JOB = 2
+MAX_ARTIFACTS = 100
 
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 FAILED_JOB_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
+FAILED_STEP_CONCLUSIONS = frozenset({"failure", "timed_out", "cancelled"})
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -277,6 +282,7 @@ class GitHubClient:
         timeout_s: float = REQUEST_TIMEOUT_S,
         max_json_bytes: int = MAX_JSON_BYTES,
         max_log_bytes: int = MAX_LOG_BYTES,
+        max_step_log_bytes: int = MAX_STEP_LOG_BYTES,
         max_workflow_bytes: int = MAX_WORKFLOW_BYTES,
         max_requests: int = MAX_REQUESTS,
     ) -> None:
@@ -289,6 +295,7 @@ class GitHubClient:
         self.timeout_s = float(timeout_s)
         self.max_json_bytes = int(max_json_bytes)
         self.max_log_bytes = int(max_log_bytes)
+        self.max_step_log_bytes = int(max_step_log_bytes)
         self.max_workflow_bytes = int(max_workflow_bytes)
         self.max_requests = int(max_requests)
         self.request_count = 0
@@ -444,6 +451,44 @@ class GitHubClient:
             allow_truncate=True,
         )
         return body.decode("utf-8", errors="replace"), truncated
+
+    def download_step_logs(
+        self, repository: str, job_id: int | str, step_number: int | str
+    ) -> tuple[str, bool]:
+        """Download one failed step's log (plain text after a redirect)."""
+        repo = validate_repository(repository)
+        jid = parse_positive_int(job_id, "job id")
+        step = parse_positive_int(step_number, "step number", max_value=10_000)
+        _, _, body, truncated = self._request(
+            "GET",
+            f"/repos/{repo}/actions/jobs/{jid}/steps/{step}/logs",
+            accept="application/vnd.github+json",
+            max_bytes=self.max_step_log_bytes,
+            allow_truncate=True,
+        )
+        return body.decode("utf-8", errors="replace"), truncated
+
+    def list_run_artifacts(
+        self, repository: str, run_id: int | str
+    ) -> tuple[list[dict[str, Any]], int]:
+        """List artifact metadata for a workflow run (archives are never downloaded)."""
+        repo = validate_repository(repository)
+        rid = parse_positive_int(run_id, "run id")
+        data = self._get_json(
+            f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100",
+            "workflow run artifacts",
+        )
+        if not isinstance(data, dict) or not isinstance(data.get("artifacts"), list):
+            raise GitHubAPIError(
+                "invalid_response", None, "workflow run artifacts missing an artifacts list"
+            )
+        artifacts = [item for item in data["artifacts"] if isinstance(item, dict)]
+        raw_total = data.get("total_count")
+        if isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total >= 0:
+            total_count = raw_total
+        else:
+            total_count = len(artifacts)
+        return artifacts[:MAX_ARTIFACTS], total_count
 
     def get_workflow_definition(
         self, repository: str, workflow_path: str, ref: str
@@ -899,7 +944,7 @@ def collect_github_actions(
     catalog: EvidenceCatalog | None = None,
     blob_store: BlobStore | None = None,
 ) -> CollectionResult:
-    """Collect a workflow run, failed job logs/annotations, workflow, diff, PRs and history."""
+    """Collect a run, failed job/step logs, annotations, artifacts, workflow and git context."""
     repo = validate_repository(repository)
     rid = parse_positive_int(run_id, "run id")
     if catalog is None:
@@ -909,7 +954,9 @@ def collect_github_actions(
         "run_evidence_id": None,
         "job_evidence_ids": [],
         "log_evidence_ids": [],
+        "step_log_evidence_ids": [],
         "annotation_evidence_ids": [],
+        "artifacts_evidence_id": None,
         "workflow_evidence_id": None,
         "commit_evidence_id": None,
         "diff_evidence_ids": [],
@@ -997,6 +1044,7 @@ def collect_github_actions(
 
     # 2. Jobs and their metadata.
     failed_jobs: list[dict[str, Any]] = []
+    failed_steps_by_job: dict[int, list[dict[str, Any]]] = {}
     try:
         jobs = client.list_run_jobs(repo, rid)
     except GitHubAPIError as exc:
@@ -1032,12 +1080,41 @@ def collect_github_actions(
                     "completed_at": selected_job.get("completed_at"),
                 }
             )
+            raw_steps = job.get("steps") if isinstance(job.get("steps"), list) else []
+            failed_steps: list[dict[str, Any]] = []
+            for step in raw_steps:
+                if not isinstance(step, dict):
+                    continue
+                step_conclusion = str(step.get("conclusion") or "").lower()
+                if step_conclusion not in FAILED_STEP_CONCLUSIONS:
+                    continue
+                step_number = step.get("number")
+                if (
+                    isinstance(step_number, bool)
+                    or not isinstance(step_number, int)
+                    or step_number < 1
+                ):
+                    issues.append(
+                        f"job {job_id} had a failed step without a usable number; "
+                        "its step log was not collected"
+                    )
+                    continue
+                failed_steps.append(
+                    {
+                        "number": step_number,
+                        "name": scrub(str(step.get("name") or ""))[:200],
+                        "conclusion": step_conclusion,
+                    }
+                )
+            if failed_steps:
+                failed_steps_by_job[job_id] = failed_steps
     if not jobs:
         issues.append("no jobs were returned for this workflow run")
     elif not failed_jobs:
         issues.append("no failed job was identified in the returned jobs")
 
     # 3. Failed job logs (bounded, scrubbed; missing/expired recorded as evidence).
+    step_log_cap_reported = False
     for failed in failed_jobs[:MAX_FAILED_JOBS]:
         job_id = failed["id"]
         refs["failed_job_ids"].append(job_id)
@@ -1158,13 +1235,207 @@ def collect_github_actions(
                 f"job {job_id} log had more than {MAX_LOG_ANNOTATIONS} annotations; "
                 f"retained the first {MAX_LOG_ANNOTATIONS}"
             )
+
+        # 3b. Step-level logs for failed steps in this job (same Actions read
+        # permission). Only fetched when the parent job log was retrieved, so
+        # an expired/denied job log does not multiply missing-log noise.
+        failed_steps = failed_steps_by_job.get(job_id, [])
+        if len(failed_steps) > MAX_FAILED_STEPS_PER_JOB:
+            issues.append(
+                f"job {job_id} had {len(failed_steps)} failed steps; collected step logs "
+                f"for the first {MAX_FAILED_STEPS_PER_JOB}"
+            )
+        for step in failed_steps[:MAX_FAILED_STEPS_PER_JOB]:
+            if len(refs["step_log_evidence_ids"]) >= MAX_FAILED_STEP_LOGS:
+                if not step_log_cap_reported:
+                    issues.append(
+                        f"failed step log limit of {MAX_FAILED_STEP_LOGS} reached; "
+                        "remaining failed step logs were not collected"
+                    )
+                    step_log_cap_reported = True
+                break
+            step_number = step["number"]
+            step_name = step["name"]
+            step_source = f"{base_source}/step/{step_number}"
+            step_endpoint = (
+                f"/repos/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs"
+            )
+            step_provenance: dict[str, Any] = {
+                "job": str(failed.get("name") or ""),
+                "job_id": str(job_id),
+                "step": step_name,
+                "step_number": str(step_number),
+                "step_conclusion": step["conclusion"],
+                "log_evidence_id": log_record.evidence_id,
+                "endpoint": step_endpoint,
+            }
+            try:
+                raw_step_log, step_truncated = client.download_step_logs(
+                    repo, job_id, step_number
+                )
+            except GitHubAPIError as exc:
+                status = _api_status(exc)
+                missing_step = safe_add_missing(
+                    catalog,
+                    source_type="github_step_log",
+                    source_id=step_source,
+                    collection_status=status,
+                    reason=f"{exc.kind}: {exc.detail}",
+                    repository=repo,
+                    commit_sha=head_sha,
+                    timestamp=failed.get("completed_at"),
+                    provenance={**step_provenance, "error_kind": exc.kind},
+                )
+                if missing_step:
+                    refs["step_log_evidence_ids"].append(missing_step.evidence_id)
+                issues.append(
+                    f"step logs for job {job_id} step {step_number} unavailable "
+                    f"({status}): {exc.kind} {exc.detail}".strip()
+                )
+                continue
+            scrubbed_step_log, step_redactions = client.scrub_with_count(raw_step_log)
+            if not scrubbed_step_log.strip():
+                empty_step = safe_add_missing(
+                    catalog,
+                    source_type="github_step_log",
+                    source_id=step_source,
+                    collection_status="missing",
+                    reason="step log response was empty",
+                    repository=repo,
+                    commit_sha=head_sha,
+                    timestamp=failed.get("completed_at"),
+                    provenance=step_provenance,
+                )
+                if empty_step:
+                    refs["step_log_evidence_ids"].append(empty_step.evidence_id)
+                issues.append(f"step logs for job {job_id} step {step_number} were empty")
+                continue
+            step_record_provenance: dict[str, Any] = {
+                **step_provenance,
+                "collector": "github_api",
+                "redactions": str(step_redactions),
+            }
+            if step_truncated:
+                step_record_provenance["truncated_at_bytes"] = str(
+                    client.max_step_log_bytes
+                )
+            step_record = catalog.add(
+                source_type="github_step_log",
+                source_id=step_source,
+                content=scrubbed_step_log,
+                collection_status="truncated" if step_truncated else "ok",
+                timestamp=failed.get("completed_at"),
+                repository=repo,
+                commit_sha=head_sha,
+                provenance=step_record_provenance,
+            )
+            refs["step_log_evidence_ids"].append(step_record.evidence_id)
+            if step_truncated:
+                issues.append(
+                    f"step logs for job {job_id} step {step_number} exceeded "
+                    f"{client.max_step_log_bytes} bytes and were truncated"
+                )
     if len(failed_jobs) > MAX_FAILED_JOBS:
         issues.append(
             f"{len(failed_jobs)} failed jobs found; collected logs for the first "
             f"{MAX_FAILED_JOBS}"
         )
 
-    # 4. Commit metadata and per-file diffs.
+    # 4. Run artifact metadata (names/sizes only; archives are never downloaded).
+    artifacts_endpoint = f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100"
+    artifacts_source = f"{repo}/run/{rid}/artifacts"
+    try:
+        raw_artifacts, artifacts_total = client.list_run_artifacts(repo, rid)
+    except GitHubAPIError as exc:
+        status = _api_status(exc)
+        missing_artifacts = safe_add_missing(
+            catalog,
+            source_type="github_artifacts",
+            source_id=artifacts_source,
+            collection_status=status,
+            reason=f"{exc.kind}: {exc.detail}",
+            repository=repo,
+            commit_sha=head_sha,
+            timestamp=run_time,
+            provenance={
+                "collector": "github_api",
+                "endpoint": artifacts_endpoint,
+                "error_kind": exc.kind,
+            },
+        )
+        if missing_artifacts:
+            refs["artifacts_evidence_id"] = missing_artifacts.evidence_id
+        issues.append(
+            f"run artifacts for {rid} unavailable ({status}): "
+            f"{exc.kind} {exc.detail}".strip()
+        )
+    else:
+        # Skip adding a record when the run has no artifacts at all.
+        if raw_artifacts or artifacts_total:
+            selected_artifacts: list[dict[str, Any]] = []
+            artifacts_redactions = 0
+            for item in raw_artifacts[:MAX_ARTIFACTS]:
+                safe_name: str | None = None
+                name_value = item.get("name")
+                if isinstance(name_value, str):
+                    safe_name, count = client.scrub_with_count(name_value)
+                    artifacts_redactions += count
+                    safe_name = safe_name[:300]
+                timestamps: dict[str, str | None] = {}
+                for field_name in ("created_at", "expires_at", "updated_at"):
+                    raw_value = item.get(field_name)
+                    if isinstance(raw_value, str):
+                        cleaned_value, count = client.scrub_with_count(raw_value)
+                        artifacts_redactions += count
+                        timestamps[field_name] = cleaned_value[:40]
+                    else:
+                        timestamps[field_name] = None
+                artifact_id = item.get("id")
+                size_bytes = item.get("size_in_bytes")
+                expired = item.get("expired")
+                selected_artifacts.append(
+                    {
+                        "id": artifact_id
+                        if isinstance(artifact_id, int) and not isinstance(artifact_id, bool)
+                        else None,
+                        "name": safe_name,
+                        "size_in_bytes": size_bytes
+                        if isinstance(size_bytes, int) and not isinstance(size_bytes, bool)
+                        else None,
+                        "expired": expired if isinstance(expired, bool) else None,
+                        "created_at": timestamps["created_at"],
+                        "expires_at": timestamps["expires_at"],
+                        "updated_at": timestamps["updated_at"],
+                    }
+                )
+            artifacts_truncated = artifacts_total > len(selected_artifacts)
+            artifacts_provenance: dict[str, Any] = {
+                "collector": "github_api",
+                "endpoint": artifacts_endpoint,
+                "redactions": str(artifacts_redactions),
+            }
+            if artifacts_truncated:
+                artifacts_provenance["total_count"] = str(artifacts_total)
+            artifacts_record = catalog.add(
+                source_type="github_artifacts",
+                source_id=artifacts_source,
+                content=_json(
+                    {"total_count": artifacts_total, "artifacts": selected_artifacts}
+                ),
+                collection_status="truncated" if artifacts_truncated else "ok",
+                timestamp=run_time,
+                repository=repo,
+                commit_sha=head_sha,
+                provenance=artifacts_provenance,
+            )
+            refs["artifacts_evidence_id"] = artifacts_record.evidence_id
+            if artifacts_truncated:
+                issues.append(
+                    f"run {rid} reported {artifacts_total} artifacts; collected metadata "
+                    f"for the first {len(selected_artifacts)}"
+                )
+
+    # 5. Commit metadata and per-file diffs.
     pr_numbers: list[int] = []
     commit_time: str | None = None
     if head_sha:
@@ -1241,7 +1512,7 @@ def collect_github_actions(
                     f"{len(missing_patch)} changed file(s) had no text patch (binary or too large)"
                 )
 
-        # 5. Associated pull requests (best effort, fork-safe: read-only metadata).
+        # 6. Associated pull requests (best effort, fork-safe: read-only metadata).
         try:
             pulls = client.list_pulls_for_commit(repo, head_sha)
         except GitHubAPIError as exc:
@@ -1304,7 +1575,7 @@ def collect_github_actions(
             if number not in pr_numbers:
                 pr_numbers.append(number)
 
-        # 6. Recent commit history at the failed commit.
+        # 7. Recent commit history at the failed commit.
         try:
             history = client.list_commits(repo, sha=head_sha, per_page=MAX_RECENT_COMMITS)
         except GitHubAPIError as exc:
@@ -1338,7 +1609,7 @@ def collect_github_actions(
             )
             refs["history_evidence_id"] = history_record.evidence_id
 
-        # 7. Workflow definition YAML at the failed commit (contents: read).
+        # 8. Workflow definition YAML at the failed commit (contents: read).
         raw_workflow_path = run.get("path")
         if isinstance(raw_workflow_path, str) and raw_workflow_path.strip():
             workflow_source_base = f"{repo}/run/{rid}/workflow"

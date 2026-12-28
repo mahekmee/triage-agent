@@ -339,6 +339,10 @@ def _github_routes(log_text: str, *, run_status: int = 200) -> dict[tuple[str, s
             },
         ),
         ("GET", f"{base}/repos/acme/app/actions/jobs/111/logs"): (200, {}, log_text),
+        (
+            "GET",
+            f"{base}/repos/acme/app/actions/runs/123456/artifacts?per_page=100",
+        ): (200, {}, {"total_count": 0, "artifacts": []}),
     }
 
 

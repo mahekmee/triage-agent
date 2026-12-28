@@ -2,10 +2,10 @@ name: Cairn investigate failed workflow run
 
 # Copy-paste example: investigate a completed failed run of your "CI" workflow
 # with Cairn's GitHub Actions REST integration. Cairn fetches the failed run,
-# its failed job logs, the failed commit's diff, associated pull requests and
-# recent history through the supported REST API (GITHUB_TOKEN), then produces a
-# structured investigation report with verified observations separated from
-# hypotheses.
+# its failed job and step logs, artifact metadata, the failed commit's diff,
+# associated pull requests and recent history through the supported REST API
+# (GITHUB_TOKEN), then produces a structured investigation report with verified
+# observations separated from hypotheses.
 #
 # Separate workflow vs. in-original-workflow:
 #   - This is a SEPARATE `workflow_run` workflow. It can only read the failed
@@ -28,10 +28,12 @@ name: Cairn investigate failed workflow run
 #     production; tags are used here for readability.
 #
 # Security notes:
-#   - Permissions are read-only: `actions: read` (job logs and run metadata)
-#     and `contents: read` (commit, diff and history). No write permission is
-#     requested. `pull-requests: read` is not needed: associated pull requests
-#     are fetched from the commit-pulls endpoint with `contents: read`.
+#   - Permissions are read-only: `actions: read` (run metadata, job and step
+#     logs, artifact metadata) and `contents: read` (commit, diff, history and
+#     workflow definition). No write permission is requested. `checks: read` is
+#     not requested (annotations come from logs), and `pull-requests: read` is
+#     not needed: associated pull requests are fetched from the commit-pulls
+#     endpoint with `contents: read`.
 #   - The workflow definition runs from the default branch, so a pull request
 #     cannot edit these steps before they run.
 #   - The checkout is the default branch, not untrusted PR head code.

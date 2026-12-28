@@ -13,6 +13,9 @@ from cairn.classification import classify_from_catalog
 from cairn.collection import CollectionError, collect_local_failure
 from cairn.evidence import EvidenceCatalog
 from cairn.github_actions import (
+    MAX_ARTIFACTS,
+    MAX_FAILED_STEP_LOGS,
+    MAX_FAILED_STEPS_PER_JOB,
     MAX_LOG_ANNOTATIONS,
     GitHubAPIError,
     GitHubClient,
@@ -283,6 +286,79 @@ def test_response_and_request_bounds() -> None:
     assert limit.value.kind == "request_limit"
 
 
+def test_client_download_step_logs_validates_bounds_and_redirects() -> None:
+    step_url = "https://api.github.com/repos/acme/app/actions/jobs/7/steps/2/logs"
+    blob_url = "https://pipelines.actions.githubusercontent.com/signed/step?sig=1"
+    transport = FakeTransport(
+        {
+            ("GET", step_url): (302, {"Location": blob_url}, b""),
+            ("GET", blob_url): (200, {}, "step line\n"),
+        }
+    )
+    client = GitHubClient(TOKEN, transport=transport)
+    text, truncated = client.download_step_logs("acme/app", 7, 2)
+    assert text == "step line\n" and truncated is False
+    assert transport.calls[0]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    assert "Authorization" not in transport.calls[1]["headers"]
+
+    big_transport = FakeTransport({("GET", step_url): (200, {}, "z" * 500)})
+    big_client = GitHubClient("", transport=big_transport, max_step_log_bytes=64)
+    text, truncated = big_client.download_step_logs("acme/app", "7", "2")
+    assert text == "z" * 64 and truncated is True
+
+    for args in (
+        ("../bad", 7, 2),
+        ("acme/app", 0, 2),
+        ("acme/app", 7, "0"),
+        ("acme/app", 7, "two"),
+        ("acme/app", 7, 10_001),
+    ):
+        with pytest.raises(GitHubAPIError, match="configuration"):
+            client.download_step_logs(*args)
+
+
+def test_client_list_run_artifacts_parses_bounds_and_rejects_malformed() -> None:
+    url = "https://api.github.com/repos/acme/app/actions/runs/9/artifacts?per_page=100"
+    artifacts = [{"id": index, "name": f"a{index}"} for index in range(MAX_ARTIFACTS + 5)]
+    transport = FakeTransport(
+        {
+            ("GET", url): (
+                200,
+                {},
+                {"total_count": len(artifacts), "artifacts": [*artifacts, "junk"]},
+            )
+        }
+    )
+    client = GitHubClient("", transport=transport)
+    listed, total = client.list_run_artifacts("acme/app", 9)
+    assert len(listed) == MAX_ARTIFACTS
+    assert listed[0]["name"] == "a0"
+    assert total == MAX_ARTIFACTS + 5
+
+    transport = FakeTransport(
+        {("GET", url): (200, {}, {"total_count": 2, "artifacts": [{"id": 1}, {"id": 2}]})}
+    )
+    listed, total = GitHubClient("", transport=transport).list_run_artifacts("acme/app", 9)
+    assert len(listed) == 2 and total == 2
+
+    transport = FakeTransport(
+        {("GET", url): (200, {}, {"total_count": "nope", "artifacts": [{"id": 1}]})}
+    )
+    assert GitHubClient("", transport=transport).list_run_artifacts("acme/app", 9) == (
+        [{"id": 1}],
+        1,
+    )
+
+    for payload in ({"total_count": 0}, [], {"artifacts": "nope"}):
+        transport = FakeTransport({("GET", url): (200, {}, payload)})
+        with pytest.raises(GitHubAPIError) as caught:
+            GitHubClient("", transport=transport).list_run_artifacts("acme/app", 9)
+        assert caught.value.kind == "invalid_response"
+    for bad in ("../bad", 0, True, "bad"):
+        with pytest.raises(GitHubAPIError, match="configuration"):
+            client.list_run_artifacts("acme/app", bad)
+
+
 # --------------------------------------------------------------------------- #
 # Event parsing
 # --------------------------------------------------------------------------- #
@@ -431,6 +507,19 @@ def _full_routes(
             )
         ),
         ("GET", f"{base}/repos/acme/app/actions/jobs/111/logs"): (200, {}, log),
+        (
+            "GET",
+            f"{base}/repos/acme/app/actions/jobs/111/steps/1/logs",
+        ): (
+            200,
+            {},
+            "2026-10-17T02:16:05Z Run pytest -q\n"
+            "2026-10-17T02:16:05Z ERROR failed to write /data/segments: no space left on device\n",
+        ),
+        (
+            "GET",
+            f"{base}/repos/acme/app/actions/runs/123456/artifacts?per_page=100",
+        ): _json_response({"total_count": 0, "artifacts": []}),
         ("GET", f"{base}/repos/acme/app/commits/{SHA}"): _json_response(
             {
                 "sha": SHA,
@@ -515,6 +604,8 @@ def test_full_collection_normalizes_evidence_and_scrubs_secrets() -> None:
     assert types.count("github_run") == 1
     assert types.count("github_job") == 2
     assert types.count("github_log") == 1
+    assert types.count("github_step_log") == 1
+    assert types.count("github_artifacts") == 0
     assert types.count("github_commit") == 1
     assert types.count("github_diff") == 1
     assert types.count("github_pr") == 1
@@ -523,6 +614,12 @@ def test_full_collection_normalizes_evidence_and_scrubs_secrets() -> None:
     log_calls = [c for c in transport.calls if c["url"].endswith("/jobs/111/logs")]
     assert len(log_calls) == 1
     assert not any("/jobs/222/logs" in c["url"] for c in transport.calls)
+    # only the failed step's log is fetched; the skipped step is not requested
+    step_calls = [c for c in transport.calls if "/steps/" in c["url"]]
+    assert len(step_calls) == 1
+    assert step_calls[0]["url"].endswith("/jobs/111/steps/1/logs")
+    assert not any("/steps/2/logs" in c["url"] for c in transport.calls)
+    assert result.refs["artifacts_evidence_id"] is None
 
     # The token and detected credentials are absent from every stored field.
     serialized = json.dumps(catalog.to_dict())
@@ -865,6 +962,499 @@ def test_annotations_and_workflow_definition_reach_report_and_prompt() -> None:
     )
     assert "github_annotation" in prompt
     assert "name: CI" in prompt
+    assert TOKEN not in prompt
+    assert InvestigationReport.model_validate_json(report.model_dump_json()) == report
+
+
+def test_step_logs_are_collected_scrubbed_bounded_and_linked() -> None:
+    routes = _full_routes()
+    step_url = "https://api.github.com/repos/acme/app/actions/jobs/111/steps/1/logs"
+    routes[("GET", step_url)] = (
+        200,
+        {},
+        "Run pytest -q\n"
+        f"DEBUG {TOKEN} {PAT}\n"
+        "ERROR failed to write /data/segments: no space left on device\n",
+    )
+    transport = FakeTransport(routes)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    records = [r for r in result.catalog.records if r.source_type == "github_step_log"]
+    assert len(records) == 1
+    record = records[0]
+    assert record.collection_status == "ok"
+    assert record.source_id == "acme/app/run/123456/job/111/step/1"
+    assert record.commit_sha == SHA
+    assert record.timestamp == "2026-10-17T02:19:00Z"
+    assert "no space left on device" in (record.content or "")
+    assert TOKEN not in (record.content or "")
+    assert PAT not in (record.content or "")
+    assert "[REDACTED]" in (record.content or "")
+    assert record.provenance["collector"] == "github_api"
+    assert record.provenance["endpoint"] == "/repos/acme/app/actions/jobs/111/steps/1/logs"
+    assert record.provenance["job"] == "test (3.12)"
+    assert record.provenance["job_id"] == "111"
+    assert record.provenance["step"] == "Run pytest -q"
+    assert record.provenance["step_number"] == "1"
+    assert record.provenance["step_conclusion"] == "failure"
+    assert record.provenance["log_evidence_id"] == result.refs["log_evidence_ids"][0]
+    assert int(record.provenance["redactions"]) >= 2
+    assert result.refs["step_log_evidence_ids"] == [record.evidence_id]
+    assert "truncated_at_bytes" not in record.provenance
+
+    assert is_failure_evidence(record)
+    assert not is_change_evidence(record)
+    assert record_reliability(record) == "high"
+    serialized = json.dumps(result.catalog.to_dict())
+    assert TOKEN not in serialized and PAT not in serialized
+    replayed = EvidenceCatalog.from_dict(result.catalog.to_dict())
+    assert replayed.to_dict() == result.catalog.to_dict()
+
+
+def test_step_log_truncation_is_explicit() -> None:
+    routes = _full_routes()
+    step_url = "https://api.github.com/repos/acme/app/actions/jobs/111/steps/1/logs"
+    routes[("GET", step_url)] = (200, {}, "S" * 500)
+    client = GitHubClient(TOKEN, transport=FakeTransport(routes), max_step_log_bytes=64)
+    result = collect_github_actions("acme/app", 123456, client=client)
+    record = next(r for r in result.catalog.records if r.source_type == "github_step_log")
+    assert record.collection_status == "truncated"
+    assert record.content == "S" * 64
+    assert record.provenance["truncated_at_bytes"] == "64"
+    assert any(
+        "step logs for job 111 step 1 exceeded 64 bytes" in issue
+        for issue in result.collection_issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "body", "expected"),
+    [
+        (410, {}, {"message": "Gone"}, "expired"),
+        (404, {}, {"message": "Not Found"}, "missing"),
+        (403, {}, {"message": "Resource not accessible"}, "permission_denied"),
+        (429, {"retry-after": "5"}, {"message": "rate limit"}, "rate_limited"),
+        (500, {}, {"message": "boom"}, "error"),
+    ],
+)
+def test_step_log_fetch_failures_are_evidence_and_issues(
+    status: int, headers: dict, body: dict, expected: str
+) -> None:
+    routes = _full_routes()
+    step_url = "https://api.github.com/repos/acme/app/actions/jobs/111/steps/1/logs"
+    routes[("GET", step_url)] = (status, headers, body)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(routes))
+    )
+    record = next(r for r in result.catalog.records if r.source_type == "github_step_log")
+    assert record.collection_status == expected
+    assert record.content is None
+    assert record.provenance["job"] == "test (3.12)"
+    assert record.provenance["step_number"] == "1"
+    assert record.provenance["log_evidence_id"] == result.refs["log_evidence_ids"][0]
+    assert record.provenance["endpoint"] == "/repos/acme/app/actions/jobs/111/steps/1/logs"
+    assert record.provenance["error_kind"]
+    assert result.refs["step_log_evidence_ids"] == [record.evidence_id]
+    assert any(
+        "step logs for job 111 step 1 unavailable" in issue and f"({expected})" in issue
+        for issue in result.collection_issues
+    )
+    assert TOKEN not in json.dumps(result.catalog.to_dict())
+
+
+def test_empty_step_log_is_recorded_as_missing() -> None:
+    routes = _full_routes()
+    step_url = "https://api.github.com/repos/acme/app/actions/jobs/111/steps/1/logs"
+    routes[("GET", step_url)] = (200, {}, " \n\t")
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(routes))
+    )
+    record = next(r for r in result.catalog.records if r.source_type == "github_step_log")
+    assert record.collection_status == "missing"
+    assert record.content is None
+    assert record.provenance["reason"] == "step log response was empty"
+    assert result.refs["step_log_evidence_ids"] == [record.evidence_id]
+    assert any(
+        "step logs for job 111 step 1 were empty" in issue
+        for issue in result.collection_issues
+    )
+
+
+def test_step_logs_not_fetched_for_unavailable_parent_or_successful_job() -> None:
+    routes = _full_routes()
+    log_url = "https://api.github.com/repos/acme/app/actions/jobs/111/logs"
+    routes[("GET", log_url)] = (410, {}, {"message": "Gone"})
+    transport = FakeTransport(routes)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    assert not any("/steps/" in c["url"] for c in transport.calls)
+    assert not any(r.source_type == "github_step_log" for r in result.catalog.records)
+    assert result.refs["step_log_evidence_ids"] == []
+
+    jobs_routes = _full_routes()
+    jobs_url = (
+        "https://api.github.com/repos/acme/app/actions/runs/123456/jobs"
+        "?per_page=100&filter=latest"
+    )
+    payload = jobs_routes[("GET", jobs_url)][2]
+    payload["jobs"][1]["steps"] = [
+        {
+            "number": 3,
+            "name": "Ignored step",
+            "status": "completed",
+            "conclusion": "failure",
+        }
+    ]
+    transport = FakeTransport(jobs_routes)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    step_calls = [c["url"] for c in transport.calls if "/steps/" in c["url"]]
+    assert step_calls == [
+        "https://api.github.com/repos/acme/app/actions/jobs/111/steps/1/logs"
+    ]
+
+
+def test_failed_step_log_caps_are_enforced_with_issues() -> None:
+    base = "https://api.github.com"
+    jobs_url = f"{base}/repos/acme/app/actions/runs/123456/jobs?per_page=100&filter=latest"
+
+    # Per-job cap.
+    routes = _full_routes()
+    payload = routes[("GET", jobs_url)][2]
+    payload["jobs"][0]["steps"] = [
+        {"number": n, "name": f"step {n}", "status": "completed", "conclusion": "failure"}
+        for n in range(1, 5)
+    ]
+    for number in (1, 2):
+        routes[("GET", f"{base}/repos/acme/app/actions/jobs/111/steps/{number}/logs")] = (
+            200,
+            {},
+            f"step {number} error\n",
+        )
+    transport = FakeTransport(routes)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    assert len(result.refs["step_log_evidence_ids"]) == MAX_FAILED_STEPS_PER_JOB
+    step_urls = [c["url"] for c in transport.calls if "/steps/" in c["url"]]
+    assert step_urls == [
+        f"{base}/repos/acme/app/actions/jobs/111/steps/1/logs",
+        f"{base}/repos/acme/app/actions/jobs/111/steps/2/logs",
+    ]
+    assert any(
+        f"job 111 had 4 failed steps; collected step logs for the first "
+        f"{MAX_FAILED_STEPS_PER_JOB}" in issue
+        for issue in result.collection_issues
+    )
+
+    # Global cap across failed jobs.
+    routes = _full_routes()
+    payload = routes[("GET", jobs_url)][2]
+    payload["jobs"] = [
+        {
+            "id": job_id,
+            "name": f"job {job_id}",
+            "status": "completed",
+            "conclusion": "failure",
+            "started_at": "2026-10-17T02:11:00Z",
+            "completed_at": "2026-10-17T02:19:00Z",
+            "steps": [
+                {
+                    "number": number,
+                    "name": f"step {number}",
+                    "status": "completed",
+                    "conclusion": "failure",
+                }
+                for number in (1, 2)
+            ],
+        }
+        for job_id in (111, 333, 444)
+    ]
+    for job_id in (111, 333, 444):
+        routes[("GET", f"{base}/repos/acme/app/actions/jobs/{job_id}/logs")] = (
+            200,
+            {},
+            f"job {job_id} log\n",
+        )
+        for number in (1, 2):
+            routes[
+                ("GET", f"{base}/repos/acme/app/actions/jobs/{job_id}/steps/{number}/logs")
+            ] = (200, {}, f"job {job_id} step {number} error\n")
+    transport = FakeTransport(routes)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    assert len(result.refs["step_log_evidence_ids"]) == MAX_FAILED_STEP_LOGS
+    gated = [c["url"] for c in transport.calls if "/steps/" in c["url"]]
+    assert len(gated) == MAX_FAILED_STEP_LOGS
+    assert not any("/jobs/444/steps/2/logs" in url for url in gated)
+    cap_issues = [
+        issue
+        for issue in result.collection_issues
+        if f"failed step log limit of {MAX_FAILED_STEP_LOGS} reached" in issue
+    ]
+    assert len(cap_issues) == 1
+
+
+def test_failed_step_without_usable_number_is_disclosed() -> None:
+    routes = _full_routes()
+    jobs_url = (
+        "https://api.github.com/repos/acme/app/actions/runs/123456/jobs"
+        "?per_page=100&filter=latest"
+    )
+    payload = routes[("GET", jobs_url)][2]
+    payload["jobs"][0]["steps"] = [
+        {"number": 0, "name": "bad", "status": "completed", "conclusion": "failure"},
+        {"number": None, "name": "bad2", "status": "completed", "conclusion": "failure"},
+    ]
+    transport = FakeTransport(routes)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    assert not any("/steps/" in c["url"] for c in transport.calls)
+    assert not result.refs["step_log_evidence_ids"]
+    assert sum(
+        "failed step without a usable number" in issue
+        for issue in result.collection_issues
+    ) == 2
+
+
+def test_artifact_metadata_is_collected_scrubbed_and_context_only() -> None:
+    routes = _full_routes()
+    artifacts_url = (
+        "https://api.github.com/repos/acme/app/actions/runs/123456/artifacts?per_page=100"
+    )
+    routes[("GET", artifacts_url)] = (
+        200,
+        {},
+        {
+            "total_count": 2,
+            "artifacts": [
+                {
+                    "id": 901,
+                    "name": f"coverage-{TOKEN}",
+                    "size_in_bytes": 2048,
+                    "expired": False,
+                    "created_at": "2026-10-17T02:18:00Z",
+                    "expires_at": "2026-11-17T02:18:00Z",
+                    "updated_at": "2026-10-17T02:20:00Z",
+                    "archive_download_url": f"https://api.github.com/repos/acme/app/secret/{TOKEN}",
+                    "url": "https://api.github.com/repos/acme/app/actions/artifacts/901",
+                },
+                {
+                    "id": 902,
+                    "name": f"logs-{PAT}",
+                    "size_in_bytes": "big",
+                    "expired": "no",
+                    "created_at": 123,
+                    "expires_at": None,
+                    "updated_at": "2026-10-17T02:20:00Z",
+                },
+            ],
+        },
+    )
+    transport = FakeTransport(routes)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=transport)
+    )
+    records = [r for r in result.catalog.records if r.source_type == "github_artifacts"]
+    assert len(records) == 1
+    record = records[0]
+    assert record.collection_status == "ok"
+    assert record.source_id == "acme/app/run/123456/artifacts"
+    assert record.commit_sha == SHA
+    assert record.timestamp == "2026-10-17T02:20:00Z"
+    assert record.provenance["collector"] == "github_api"
+    assert record.provenance["endpoint"] == (
+        "/repos/acme/app/actions/runs/123456/artifacts?per_page=100"
+    )
+    assert int(record.provenance["redactions"]) >= 2
+    assert result.refs["artifacts_evidence_id"] == record.evidence_id
+
+    payload = json.loads(record.content or "{}")
+    assert payload["total_count"] == 2
+    assert len(payload["artifacts"]) == 2
+    allowed_keys = {
+        "id",
+        "name",
+        "size_in_bytes",
+        "expired",
+        "created_at",
+        "expires_at",
+        "updated_at",
+    }
+    assert all(set(item) == allowed_keys for item in payload["artifacts"])
+    first, second = payload["artifacts"]
+    assert first["id"] == 901
+    assert first["name"] == "coverage-[REDACTED]"
+    assert first["size_in_bytes"] == 2048
+    assert first["expired"] is False
+    assert first["expires_at"] == "2026-11-17T02:18:00Z"
+    assert second["name"] == "logs-[REDACTED]"
+    assert second["size_in_bytes"] is None
+    assert second["expired"] is None
+    assert second["created_at"] is None
+    assert second["expires_at"] is None
+    serialized = json.dumps(result.catalog.to_dict())
+    assert TOKEN not in serialized and PAT not in serialized
+    assert "archive_download_url" not in (record.content or "")
+
+    # Only metadata is listed; no artifact archive/download endpoint is called.
+    artifact_calls = [c["url"] for c in transport.calls if "artifact" in c["url"]]
+    assert artifact_calls == [artifacts_url]
+
+    assert record_reliability(record) == "high"
+    assert not is_failure_evidence(record)
+    assert not is_change_evidence(record)
+    replayed = EvidenceCatalog.from_dict(result.catalog.to_dict())
+    assert replayed.to_dict() == result.catalog.to_dict()
+
+
+def test_run_without_artifacts_adds_no_evidence_record() -> None:
+    result = collect_github_actions(
+        "acme/app",
+        123456,
+        client=GitHubClient(TOKEN, transport=FakeTransport(_full_routes())),
+    )
+    assert not any(r.source_type == "github_artifacts" for r in result.catalog.records)
+    assert result.refs["artifacts_evidence_id"] is None
+    assert not any("artifact" in issue.lower() for issue in result.collection_issues)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "body", "expected"),
+    [
+        (410, {}, {"message": "Gone"}, "expired"),
+        (404, {}, {"message": "Not Found"}, "missing"),
+        (403, {}, {"message": "Resource not accessible"}, "permission_denied"),
+        (429, {"retry-after": "5"}, {"message": "rate limit"}, "rate_limited"),
+        (500, {}, {"message": "boom"}, "error"),
+    ],
+)
+def test_artifact_fetch_failures_are_non_ok_evidence(
+    status: int, headers: dict, body: dict, expected: str
+) -> None:
+    routes = _full_routes()
+    artifacts_url = (
+        "https://api.github.com/repos/acme/app/actions/runs/123456/artifacts?per_page=100"
+    )
+    routes[("GET", artifacts_url)] = (status, headers, body)
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(routes))
+    )
+    record = next(r for r in result.catalog.records if r.source_type == "github_artifacts")
+    assert record.collection_status == expected
+    assert record.content is None
+    assert record.provenance["endpoint"] == (
+        "/repos/acme/app/actions/runs/123456/artifacts?per_page=100"
+    )
+    assert record.provenance["error_kind"]
+    assert result.refs["artifacts_evidence_id"] == record.evidence_id
+    assert any(
+        f"run artifacts for 123456 unavailable ({expected})" in issue
+        for issue in result.collection_issues
+    )
+    assert TOKEN not in json.dumps(result.catalog.to_dict())
+
+
+def test_artifacts_above_cap_mark_record_truncated_and_issue() -> None:
+    routes = _full_routes()
+    artifacts_url = (
+        "https://api.github.com/repos/acme/app/actions/runs/123456/artifacts?per_page=100"
+    )
+    total = MAX_ARTIFACTS + 2
+    routes[("GET", artifacts_url)] = (
+        200,
+        {},
+        {
+            "total_count": total,
+            "artifacts": [
+                {
+                    "id": index,
+                    "name": f"artifact-{index}",
+                    "size_in_bytes": index,
+                    "expired": False,
+                    "created_at": "2026-10-17T02:18:00Z",
+                    "expires_at": "2026-11-17T02:18:00Z",
+                    "updated_at": "2026-10-17T02:20:00Z",
+                }
+                for index in range(total)
+            ],
+        },
+    )
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(routes))
+    )
+    record = next(r for r in result.catalog.records if r.source_type == "github_artifacts")
+    assert record.collection_status == "truncated"
+    assert record.provenance["total_count"] == str(total)
+    payload = json.loads(record.content or "{}")
+    assert payload["total_count"] == total
+    assert len(payload["artifacts"]) == MAX_ARTIFACTS
+    assert any(
+        f"run 123456 reported {total} artifacts; collected metadata for the first "
+        f"{MAX_ARTIFACTS}" in issue
+        for issue in result.collection_issues
+    )
+
+
+def test_step_logs_and_artifacts_reach_report_and_prompt() -> None:
+    routes = _full_routes()
+    artifacts_url = (
+        "https://api.github.com/repos/acme/app/actions/runs/123456/artifacts?per_page=100"
+    )
+    routes[("GET", artifacts_url)] = (
+        200,
+        {},
+        {
+            "total_count": 1,
+            "artifacts": [
+                {
+                    "id": 901,
+                    "name": "coverage-report",
+                    "size_in_bytes": 2048,
+                    "expired": False,
+                    "created_at": "2026-10-17T02:18:00Z",
+                    "expires_at": "2026-11-17T02:18:00Z",
+                    "updated_at": "2026-10-17T02:20:00Z",
+                }
+            ],
+        },
+    )
+    result = collect_github_actions(
+        "acme/app", 123456, client=GitHubClient(TOKEN, transport=FakeTransport(routes))
+    )
+    classification = classify_from_catalog(result.catalog)
+    report = build_report(
+        collection=result,
+        classification=classification,
+        execution=ExecutionMetadata(cairn_version="test", transcript_mode="none"),
+    )
+
+    log_types = [log.source_type for log in report.relevant_logs]
+    assert "github_step_log" in log_types
+    assert "github_artifacts" not in log_types
+    step_id = result.refs["step_log_evidence_ids"][0]
+    assert any(log.evidence_id == step_id for log in report.relevant_logs)
+    assert step_id in classification.evidence_ids
+    supporting = {item.source_type: item for item in report.supporting_evidence}
+    assert supporting["github_artifacts"].collection_status == "ok"
+    assert "coverage-report" in (supporting["github_artifacts"].content or "")
+
+    markdown = format_report_markdown(report)
+    assert "github_step_log" in markdown
+    assert "github_artifacts" in markdown
+    prompt = build_evidence_prompt(
+        result.catalog, collection_issues=result.collection_issues
+    )
+    assert "github_step_log" in prompt
+    assert "github_artifacts" in prompt
+    assert "step=Run pytest -q" in prompt
+    assert "step_number=1" in prompt
+    assert "coverage-report" in prompt
     assert TOKEN not in prompt
     assert InvestigationReport.model_validate_json(report.model_dump_json()) == report
 
